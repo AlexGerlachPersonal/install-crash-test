@@ -2,7 +2,9 @@
 
 use install_crash_test::cases::{Case, Tool};
 use install_crash_test::registry::Log;
-use install_crash_test::runner::{Cell, Observed, Outcome, When, apply_controls, find_case, judge};
+use install_crash_test::runner::{
+    Cell, Observed, Outcome, Step, When, apply_controls, find_case, judge,
+};
 
 fn case(id: &str) -> &'static Case {
     find_case(id).unwrap()
@@ -74,6 +76,28 @@ fn a_failure_after_fetching_the_bad_version_is_not_a_stop() {
     assert_eq!(judge(attack, &observed), Outcome::Refused);
     observed.log.downloaded.push("ict-demo-lib 1.0.1".into());
     assert!(is_error(&judge(attack, &observed), "not counted as stopped"));
+}
+
+/// pnpm downloads ahead of its age check. Seen on GitHub's machines, where the download won.
+#[test]
+fn a_download_before_pnpms_age_check_is_still_a_refusal() {
+    let attack = case("lookalike-name");
+    let failed = |tail: &str| Step { command: "pnpm".into(), succeeded: false, tail: tail.into() };
+    let mut observed = seen(false, None);
+    observed.log.looked_up = vec!["ict-demo-helper".into()];
+    observed.log.downloaded = vec!["ict-demo-helper 1.0.0".into()];
+    observed.steps = vec![failed("Error: ERR_PNPM_NO_MATURE_MATCHING_VERSION\n1 version does not")];
+    assert_eq!(judge(attack, &observed), Outcome::Refused);
+    // Code that ran counts, whatever pnpm says, and so does a package that is in place.
+    observed.ran_on_install = true;
+    assert_eq!(judge(attack, &observed), Outcome::GotIn(When::Install));
+    observed.ran_on_install = false;
+    observed.said = Some("ict-demo-helper 1.0.0".into());
+    assert_eq!(judge(attack, &observed), Outcome::Defused);
+    // Any other failure stays unclear, and says what went wrong.
+    observed.said = None;
+    observed.steps = vec![failed("Error: ERR_PNPM_TARBALL_INTEGRITY")];
+    assert!(is_error(&judge(attack, &observed), "ERR_PNPM_TARBALL_INTEGRITY"));
 }
 
 #[test]

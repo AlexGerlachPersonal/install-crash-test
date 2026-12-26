@@ -45,7 +45,7 @@ pub enum Outcome {
     GotIn(When),
     /// The install went through with this safe version.
     SafeVersion(String),
-    /// The package manager declined to install.
+    /// The package manager declined to install. pnpm may have downloaded the file by then.
     Refused,
     /// The bad version is there, but its install code did not run.
     Defused,
@@ -103,6 +103,9 @@ pub struct Cell {
     pub observed: Observed,
 }
 
+/// The code pnpm gives when a version is younger than `minimumReleaseAge`.
+const PNPM_TOO_NEW: &str = "ERR_PNPM_NO_MATURE_MATCHING_VERSION";
+
 /// Turns observations into an outcome. Anything unexpected is an error.
 pub fn judge(case: &Case, seen: &Observed) -> Outcome {
     let error = |text: String| Outcome::Error(text);
@@ -115,9 +118,8 @@ pub fn judge(case: &Case, seen: &Observed) -> Outcome {
     if let Some(request) = seen.log.unknown.first() {
         return error(format!("asked the test registry something it does not know: {request}"));
     }
+    let why = seen.steps.iter().find(|s| !s.succeeded).map(|s| s.tail.as_str()).unwrap_or_default();
     if !seen.log.looked_up.iter().any(|name| name == case.ask) {
-        let why =
-            seen.steps.iter().find(|s| !s.succeeded).map(|s| s.tail.as_str()).unwrap_or_default();
         return error(format!("never asked the test registry for {}. {why}", case.ask));
     }
     let good = case.good.map(|version| format!("{} {version}", case.ask));
@@ -160,9 +162,14 @@ pub fn judge(case: &Case, seen: &Observed) -> Outcome {
                 error(format!("installed {said:?}, which is not the version expected"))
             }
         },
+        // pnpm starts a download as soon as it has picked a version, and may turn that version
+        // down for its age only afterwards. Which one comes first is a matter of luck. This is the
+        // one place where a message counts, and it can only confirm a failed install.
         Kind::Attack => match downloaded(None) {
-            Some(bad) => error(format!("fetched {bad} and then failed; not counted as stopped")),
-            None => Outcome::Refused,
+            Some(bad) if !why.contains(PNPM_TOO_NEW) => {
+                error(format!("fetched {bad} and then failed; not counted as stopped. {why}"))
+            }
+            _ => Outcome::Refused,
         },
         Kind::Normal => Outcome::Blocked,
     }

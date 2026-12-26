@@ -26,7 +26,7 @@ const LEGEND: &str = "\
 GOT IN        attack code ran during the install
 GOT IN later  attack code ran afterwards, when the package was used
 stopped       the safe version was installed instead
-refused       the install was turned down before the bad package was fetched
+refused       the install was turned down, and nothing of the bad package was installed
 defused       the bad version IS on disk, but its install code did not run
 works         a normal install went through
 BLOCKED       a normal install was turned down: the price of the setting

@@ -18,4 +18,5 @@ package manager, or a mistake in this tool.
 - Tests of your own configuration file for all five tools, with `--require` for use in CI.
 - A minimum for test coverage in CI: 95% of the lines in `src/`.
 - Results as text, Markdown and JSON.
+- A failed install shows the package manager's own message when its result is unclear.
 - Results for cargo 1.100.1, uv 0.13.13, npm 11.21.3 and 12.2.3, pnpm 12.30.1 and Bun 1.5.0.

@@ -37,7 +37,7 @@ each one does and which real attack it copies.
 | GOT IN | Attack code ran during the install |
 | GOT IN later | Attack code ran afterwards, when the package was used |
 | stopped | The safe version was installed instead |
-| refused | The install was turned down before the bad package was fetched |
+| refused | The install was turned down, and nothing of the bad package was installed |
 | defused | The bad version **is on your disk**, but its install code did not run |
 | works | A normal install went through |
 | BLOCKED | A normal install was turned down |
@@ -268,12 +268,13 @@ flowchart LR
 
 A wrong "stopped" would be worse than no answer, so:
 
-- **No guessing from log text.** Marker files show whether attack code ran. The installed program
+- **No guessing from log text,** with one exception below. Marker files show whether attack code ran. The installed program
   prints its own version.
 - **Every attack must be able to win.** Each one also runs under a setting that does not stop it. If
   it fails even there, its whole row becomes `ERROR`.
 - **A failure is not a defense.** A refusal only counts if the package manager really asked for the
-  package and never downloaded the bad version. "Defused" only counts if the bad version was
+  package and never downloaded the bad version. One exception: pnpm starts downloads before it has
+  checked a version's age, so there a refusal also counts if pnpm names that rule. "Defused" only counts if the bad version was
   downloaded and really runs. Anything unclear is an `ERROR`, with exit code 2.
 - **Defenses have a price.** Normal installs run next to the attacks. A setting that refuses
   everything does not look good here.
