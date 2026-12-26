@@ -3,6 +3,9 @@
 use std::fs;
 use std::process::{Command, Output};
 
+use install_crash_test::cases::CASES;
+use install_crash_test::settings::settings;
+
 fn tool(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_install-crash-test")).args(args).output().unwrap()
 }
@@ -136,6 +139,77 @@ fn a_missing_tool_is_said_and_never_passed_over() {
     let message = String::from_utf8_lossy(&only_uv.stderr).into_owned();
     for name in ["cargo", "npm", "pnpm", "bun"] {
         assert!(message.contains(&format!("Not tested: {name} ")), "{message}");
+    }
+}
+
+#[test]
+fn help_and_list_explain_everything() {
+    for flag in ["-h", "--help"] {
+        let out = tool(&[flag]);
+        assert_eq!(out.status.code(), Some(0));
+        let text = String::from_utf8(out.stdout).unwrap();
+        for option in ["--tool", "--program", "--case", "--setting", "--require", "--bun-config"] {
+            assert!(text.contains(option), "{option}");
+        }
+    }
+    let out = tool(&["list"]);
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8(out.stdout).unwrap();
+    for case in CASES {
+        assert!(text.contains(case.title) && text.contains(case.seen_in), "{}", case.id);
+    }
+    for s in settings() {
+        assert!(text.contains(&format!("{} {}\n    {}", s.tool.name(), s.id, s.title)));
+    }
+}
+
+#[test]
+fn a_selection_without_any_test_is_an_error() {
+    for args in
+        [["--tool", "cargo", "--case", "internal-name"], ["--tool", "uv", "--case", "good-yanked"]]
+    {
+        let out = tool(&args);
+        assert_eq!((out.status.code(), out.stdout.len()), (Some(2), 0), "{args:?}");
+    }
+    // Exists, but tells nothing about its version.
+    assert_eq!(code(&["--program", "uv=/bin/false", "--tool", "uv"]), 2);
+}
+
+#[test]
+fn details_show_the_commands_and_what_was_fetched() {
+    let out = tool(&["run", "--tool", "uv", "--setting", "cooldown", "--details"]);
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8(out.stderr).unwrap();
+    for part in [
+        "uv / hijacked-build / cooldown: stopped",
+        "pip install --python .venv ict-demo-lib>=1.0.0",
+        "fetched: ict-demo-lib 1.0.0",
+        "program said: ict-demo-lib 1.0.0",
+        "uv / lookalike-name / cooldown: refused",
+        "program said: -",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+}
+
+/// Reads the JSON with a real parser. The run has results of every kind, and an error text with
+/// quotes and line breaks in it.
+#[test]
+fn json_is_valid_whatever_the_results_are() {
+    let file = std::env::temp_dir().join(format!("ict-json-{}.toml", std::process::id()));
+    fs::write(&file, "exclude-newer = \"soon\"\n").unwrap();
+    let broken = tool(&["--uv-config", file.to_str().unwrap(), "--format", "json"]);
+    fs::remove_file(&file).unwrap();
+    let mixed = ["--tool", "uv", "--setting", "locked", "--setting", "cooldown"];
+    let mixed = tool(&[&mixed[..], &["--format", "json"]].concat());
+    assert_eq!((broken.status.code(), mixed.status.code()), (Some(2), Some(0)));
+    for (out, wanted) in [(broken, "ERROR"), (mixed, "BLOCKED n/a refused stopped works")] {
+        let read = "import json, sys; d = json.loads(sys.argv[1])['results']; \
+                    assert all(r['detail'] for r in d if r['result'] in ('ERROR', 'n/a', 'stopped')); \
+                    print(*sorted({r['result'] for r in d} - {'GOT IN later'}))";
+        let text = String::from_utf8(out.stdout).unwrap();
+        let python = Command::new("python3").args(["-I", "-c", read, &text]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&python.stdout).trim(), wanted, "{python:?}");
     }
 }
 

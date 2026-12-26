@@ -34,6 +34,13 @@ scripts/get-tools.sh
 . target/tools/env.sh && cargo test -- --include-ignored
 ```
 
+CI also fails if the tests reach less than 95% of the lines in `src/`. To see which lines they miss
+(needs `rustup component add llvm-tools`):
+
+```bash
+. target/tools/env.sh && scripts/coverage.sh
+```
+
 CI runs the same commands.
 
 ## Adding a case
