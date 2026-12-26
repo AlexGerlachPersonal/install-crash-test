@@ -1,5 +1,8 @@
 # install-crash-test
 
+[![CI](https://github.com/AlexGerlachPersonal/install-crash-test/actions/workflows/ci.yml/badge.svg)](https://github.com/AlexGerlachPersonal/install-crash-test/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/AlexGerlachPersonal/install-crash-test/badge)](https://scorecard.dev/viewer/?uri=github.com/AlexGerlachPersonal/install-crash-test)
+
 A crash test for the settings that are supposed to protect you when you install a package.
 
 When a popular package is hijacked, everyone who installs the new version runs the attacker's code.
@@ -14,6 +17,9 @@ attacks got in, and which normal installs your setting broke.
 
 ## What happens if you configure nothing
 
+The first six rows are attacks and the last three are normal installs. [The cases](#the-cases) says what
+each one does and which real attack it copies.
+
 |  | cargo | uv | npm 11 | npm 12 | pnpm 12 | Bun 1.5 |
 |---|---|---|---|---|---|---|
 | hijacked-build | GOT IN | GOT IN | GOT IN | defused | stopped | defused |
@@ -25,8 +31,6 @@ attacks got in, and which normal installs your setting broke.
 | plain-install | works | works | works | works | works | works |
 | needs-build | works | works | works | BROKEN | BLOCKED | BROKEN |
 | urgent-fix | works | works | works | works | works | works |
-
-The first six rows are attacks, the last three are normal installs.
 
 | Word | Meaning |
 |---|---|
@@ -42,8 +46,9 @@ The first six rows are attacks, the last three are normal installs.
 
 What stands out, here and in the [full results](#full-results):
 
-- **Blocking install scripts is half a defence.** npm 12, pnpm and Bun no longer run them unasked.
-  Code inside the package still runs as soon as you use it.
+- **Blocking install scripts is half a defense.** npm 12, pnpm and Bun don't run them unasked (Bun
+  [makes an exception](https://bun.sh/docs/pm/lifecycle) for a built-in list of popular packages). Code
+  inside the package still runs as soon as you use it.
 - **The delay has a different name and unit everywhere.** 3 days is `min-release-age=3` for npm,
   `minimumReleaseAge: 4320` for pnpm (minutes) and `minimumReleaseAge = 259200` for Bun (seconds).
   Seven days written in minutes, `10080`, is under three hours for Bun: see `wrong-unit`.
@@ -53,8 +58,9 @@ What stands out, here and in the [full results](#full-results):
   ([documented](https://github.com/rust-lang/cargo/pull/17335)).
 - **pnpm waits a day by default, if it can.** When a package has no older version, as with a
   lookalike name, it is installed anyway. A delay you set yourself refuses it.
-- **Approving scripts by name does nothing in npm 11.** It runs everyone's scripts, approved or not.
-  In npm 12 the list works. A hijacked package that is on your list still gets in.
+- **npm 11 only warns about scripts you haven't approved.** Its approval list is
+  [advisory](https://docs.npmjs.com/cli/v11/commands/npm-approve-scripts), so the scripts still run. npm 12
+  enforces the list. A hijacked package that is on your list still gets in.
 - **A delay only helps if someone notices in time.** An attack that stays unnoticed for 10 days walks
   past a 3-day delay.
 - **A lockfile holds until you update it.** Then the result is the same as without one.
@@ -266,10 +272,10 @@ A wrong "stopped" would be worse than no answer, so:
   prints its own version.
 - **Every attack must be able to win.** Each one also runs under a setting that does not stop it. If
   it fails even there, its whole row becomes `ERROR`.
-- **A failure is not a defence.** A refusal only counts if the package manager really asked for the
+- **A failure is not a defense.** A refusal only counts if the package manager really asked for the
   package and never downloaded the bad version. "Defused" only counts if the bad version was
   downloaded and really runs. Anything unclear is an `ERROR`, with exit code 2.
-- **Defences have a price.** Normal installs run next to the attacks. A setting that refuses
+- **Defenses have a price.** Normal installs run next to the attacks. A setting that refuses
   everything does not look good here.
 
 ## What it touches
@@ -285,6 +291,9 @@ A wrong "stopped" would be worse than no answer, so:
   packages. For Bun: `globalDir` or `globalBinDir`.
 - Otherwise your file is used as it is. If it names helper programs, such as a compiler wrapper, they
   run as usual.
+
+- **This is not a sandbox.** The fake packages are harmless, so none is needed. Don't use this tool to
+  try out real malware.
 
 ## Limits
 
@@ -305,14 +314,11 @@ The tool uses only Rust's standard library. A supply-chain tool should not bring
 chain. The file formats it needs are small, and the package managers check them on every run: with a
 wrong checksum or archive, nothing would install.
 
-## Tests
+## Contributing and security
 
-`cargo test` runs everything that needs only cargo and uv. The tests for the other tools are listed as
-ignored until you name the programs (node must be on your PATH):
-
-```bash
-ICT_NPM11=/path/npm ICT_NPM12=/path/npm ICT_PNPM=/path/pnpm ICT_BUN=/path/bun cargo test -- --include-ignored
-```
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to run the tests and add a case. A script fetches the exact
+package managers behind the tables, checked by SHA-256. [SECURITY.md](SECURITY.md) says how to report a
+problem privately. Changes are in the [changelog](CHANGELOG.md).
 
 ## How this was built
 

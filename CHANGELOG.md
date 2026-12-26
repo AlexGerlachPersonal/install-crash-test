@@ -1,0 +1,20 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[semantic versioning](https://semver.org/).
+
+A change that alters a result in the README is always listed, with the reason: a new version of a
+package manager, or a mistake in this tool.
+
+## [Unreleased]
+
+### Added
+
+- A registry on 127.0.0.1 with harmless fake packages for cargo, uv, npm, pnpm and Bun, and a proxy that
+  refuses every request to another machine.
+- 11 cases: 8 attack shapes from public reports and 3 normal installs.
+- 37 built-in settings, each linked to its documentation.
+- Tests of your own configuration file for all five tools, with `--require` for use in CI.
+- Results as text, Markdown and JSON.
+- Results for cargo 1.100.1, uv 0.13.13, npm 11.21.3 and 12.2.3, pnpm 12.30.1 and Bun 1.5.0.

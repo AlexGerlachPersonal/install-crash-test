@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem privately
+    url: https://github.com/AlexGerlachPersonal/install-crash-test/security/advisories/new
+    about: A test that reaches beyond its folder or this machine, or a gap in a package manager that is not public yet.

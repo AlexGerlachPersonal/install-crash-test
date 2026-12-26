@@ -1,0 +1,11 @@
+version: 2
+updates:
+  # Keeps the pinned action SHAs current. Updates wait 7 days after release, so that a compromised
+  # release has time to be caught. There is no cargo entry, because there are no dependencies.
+  # The package managers under test are updated by hand: see CONTRIBUTING.md.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7

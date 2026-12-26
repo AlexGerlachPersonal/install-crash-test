@@ -271,7 +271,7 @@ fn own_file(
 }
 
 #[test]
-fn a_working_cargo_setting_is_recognised_in_both_spellings() {
+fn a_working_cargo_setting_is_recognized_in_both_spellings() {
     for (n, text) in [
         "[registry]\nglobal-min-publish-age = \"3 days\"\n",
         "[registries.crates-io]\nmin-publish-age = \"3 days\"\n",

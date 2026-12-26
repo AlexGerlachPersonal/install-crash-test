@@ -1,0 +1,22 @@
+name: Suggest an attack shape
+description: A real, publicly reported attack that none of the cases covers.
+labels: ["enhancement"]
+body:
+  - type: input
+    id: report
+    attributes:
+      label: Link to a public report
+      description: Only attacks that are already public. A new gap goes to the affected project, privately.
+    validations:
+      required: true
+  - type: textarea
+    id: shape
+    attributes:
+      label: What is different about it?
+      description: Who published what, when the attack code ran, and why no existing case shows it.
+    validations:
+      required: true
+  - type: textarea
+    id: defense
+    attributes:
+      label: Which setting should stop it, and which should not?

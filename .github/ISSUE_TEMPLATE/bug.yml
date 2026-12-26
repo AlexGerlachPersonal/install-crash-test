@@ -1,0 +1,37 @@
+name: Wrong result or bug
+description: A result that doesn't match what really happens, a crash, or a mistake in the docs.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Does it show a new way past a package manager's protection, or a test that reaches beyond its folder?** Please stop here and read the [security policy](https://github.com/AlexGerlachPersonal/install-crash-test/blob/main/SECURITY.md) instead. Everything you write here is public at once.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+      description: For a wrong result, name the tool, the case and the setting.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: The command and its full output
+      description: Please add `--details`. If you tested your own configuration file, include the lines that matter. **Remove tokens and internal names first.**
+      placeholder: install-crash-test --tool npm --case hijacked-build --setting cooldown --details
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit
+      description: From `git rev-parse --short HEAD`.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Package manager version and operating system
+      placeholder: npm 12.2.3 with Node.js 26.15.1, Ubuntu 24.04
+    validations:
+      required: true
