@@ -1,0 +1,17 @@
+[package]
+name = "install-crash-test"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100" # the only version tested so far
+license = "Apache-2.0"
+description = "Crash test for package-install settings: harmless copies of real attack shapes, run against your own cargo and uv"
+publish = false
+
+# No dependencies, on purpose: a supply-chain tool should not bring its own supply chain.
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
