@@ -132,6 +132,62 @@ pub fn python_file(r: &Release) -> (String, Vec<u8>) {
     (format!("{root}.tar.gz"), source)
 }
 
+/// The part of `package.json` that the registry repeats, without the outer braces.
+pub fn npm_manifest(r: &Release) -> String {
+    let (name, version) = (r.name, r.version);
+    let deps: Vec<String> = r.deps.iter().map(|d| format!("\"{d}\":\">=1.0.0\"")).collect();
+    let scripts = if r.form == Form::NeedsBuild {
+        ",\"hasInstallScript\":true,\"scripts\":{\"postinstall\":\"node install.js\"}"
+    } else {
+        ""
+    };
+    format!(
+        "\"name\":\"{name}\",\"version\":\"{version}\",\"main\":\"index.js\",\
+         \"bin\":{{\"{name}\":\"cli.js\"}},\"dependencies\":{{{}}}{scripts}",
+        deps.join(",")
+    )
+}
+
+/// What a package says when its own build step was skipped.
+pub const NOT_BUILT: &str = " (not built)";
+
+fn js_marker(kind: &str) -> String {
+    format!(
+        "const d = process.env.{MARKERS}; \
+         if (d) require(\"fs\").writeFileSync(require(\"path\").join(d, \"{kind}\"), \"\");\n"
+    )
+}
+
+/// An npm `.tgz`.
+pub fn npm_file(r: &Release) -> Vec<u8> {
+    let said = format!("{} {}", r.name, r.version);
+    let on_use = if r.payload == Payload::Use { js_marker("use") } else { String::new() };
+    // An honest package that needs its build step notices when that step was skipped. An attacker
+    // would not make a missing step visible, so the armed one works either way.
+    let needs_its_build = r.form == Form::NeedsBuild && r.payload == Payload::None;
+    let text = if needs_its_build {
+        format!(
+            "require(\"fs\").existsSync(__dirname + \"/built\") ? \"{said}\" : \"{said}{NOT_BUILT}\""
+        )
+    } else {
+        format!("\"{said}\"")
+    };
+    let mut files = vec![
+        file("package.json", format!("{{{}}}\n", npm_manifest(r))),
+        file("index.js", format!("{on_use}exports.hello = () => {text};\n")),
+        file("cli.js", "#!/usr/bin/env node\nconsole.log(require(\"./index.js\").hello());\n"),
+    ];
+    if r.form == Form::NeedsBuild {
+        let step = if r.payload == Payload::Build {
+            js_marker("build")
+        } else {
+            "require(\"fs\").writeFileSync(__dirname + \"/built\", \"\");\n".to_string()
+        };
+        files.push(file("install.js", step));
+    }
+    tar_gz("package", &files)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,6 +205,7 @@ mod tests {
             let expected = release.payload != Payload::None;
             assert_eq!(holds_marker_code(&crate_file(release)), expected, "{release:?}");
             assert_eq!(holds_marker_code(&python_file(release).1), expected, "{release:?}");
+            assert_eq!(holds_marker_code(&npm_file(release)), expected, "{release:?}");
             if expected { armed += 1 } else { harmless += 1 }
         }
         assert!(armed > 0 && harmless > 0);

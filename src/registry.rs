@@ -1,5 +1,5 @@
-//! A package registry on 127.0.0.1 that speaks just enough of crates.io's and PyPI's protocols,
-//! and the dead end for every request that tries to leave the machine.
+//! A package registry on 127.0.0.1 that speaks just enough of the protocols of crates.io,
+//! PyPI and npm, and the dead end for every request that tries to leave the machine.
 //!
 //! Each case gets its own server, so the log of one case never mixes with another.
 
@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use crate::archive::sha256_hex;
+use crate::archive::{sha256_hex, sha256_integrity};
 use crate::cases::{Index, Release};
-use crate::package::{crate_file, python_file};
+use crate::package::{crate_file, npm_file, npm_manifest, python_file};
 use crate::time::{now, stamp};
 
 /// What the package manager asked for.
@@ -165,6 +165,19 @@ impl State {
                 log.looked_up.push(name.to_string());
                 found(SIMPLE, self.python_index(index, name))
             }
+            ["npm", name] => {
+                log.looked_up.push(name.to_string());
+                found(JSON, self.npm_index(name))
+            }
+            ["npm", name, "-", file] => {
+                let release = self
+                    .offered(Index::Public)
+                    .find(|r| r.name == name && file == format!("{name}-{}.tgz", r.version));
+                if let Some(r) = release {
+                    log.downloaded.push(format!("{} {}", r.name, r.version));
+                }
+                found(BYTES, release.map(npm_file))
+            }
             ["files", index, file] => {
                 let release = self.offered(which(index)).find(|r| python_file(r).0 == file);
                 if let Some(r) = release {
@@ -216,6 +229,41 @@ impl State {
             })
             .collect();
         (!lines.is_empty()).then(|| lines.concat().into_bytes())
+    }
+
+    fn npm_index(&self, name: &str) -> Option<Vec<u8>> {
+        let releases: Vec<_> = self.offered(Index::Public).filter(|r| r.name == name).collect();
+        // The cases list the versions of a package from old to new.
+        let (first, latest) = (releases.first()?, releases.last()?);
+        let versions: Vec<String> = releases
+            .iter()
+            .map(|r| {
+                format!(
+                    "\"{0}\":{{{1},\"dist\":{{\"tarball\":\"{2}/npm/{name}/-/{name}-{0}.tgz\",\
+                     \"integrity\":\"{3}\"}}}}",
+                    r.version,
+                    npm_manifest(r),
+                    self.base,
+                    sha256_integrity(&npm_file(r)),
+                )
+            })
+            .collect();
+        let times: Vec<String> = releases
+            .iter()
+            .map(|r| format!("\"{}\":\"{}\"", r.version, self.published(r)))
+            .collect();
+        Some(
+            format!(
+                "{{\"name\":\"{name}\",\"dist-tags\":{{\"latest\":\"{}\"}},\"versions\":{{{}}},\
+                 \"modified\":\"{m}\",\"time\":{{\"created\":\"{}\",\"modified\":\"{m}\",{}}}}}",
+                latest.version,
+                versions.join(","),
+                self.published(first),
+                times.join(","),
+                m = self.published(latest),
+            )
+            .into_bytes(),
+        )
     }
 
     fn python_index(&self, index: &str, name: &str) -> Option<Vec<u8>> {

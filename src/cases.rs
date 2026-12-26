@@ -4,11 +4,17 @@
 //! "Shape" means who published what, when, and at which moment the code runs. The code itself is
 //! never copied: every payload here writes one empty marker file and does nothing else.
 
+/// Every package manager this tool can test, in the order of the report.
+pub const ALL: &[Tool] = &[Tool::Cargo, Tool::Uv, Tool::Npm, Tool::Pnpm, Tool::Bun];
+
 /// The package managers under test.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Tool {
     Cargo,
     Uv,
+    Npm,
+    Pnpm,
+    Bun,
 }
 
 impl Tool {
@@ -16,7 +22,19 @@ impl Tool {
         match self {
             Tool::Cargo => "cargo",
             Tool::Uv => "uv",
+            Tool::Npm => "npm",
+            Tool::Pnpm => "pnpm",
+            Tool::Bun => "bun",
         }
+    }
+
+    /// Installs from the npm registry, where packages may bring install scripts.
+    pub fn is_js(self) -> bool {
+        matches!(self, Tool::Npm | Tool::Pnpm | Tool::Bun)
+    }
+
+    pub fn from_name(name: &str) -> Option<Tool> {
+        ALL.iter().copied().find(|tool| tool.name() == name)
     }
 }
 
@@ -33,9 +51,10 @@ pub enum Payload {
 /// What the package needs before it can be installed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Form {
-    /// No build step. For Python: a wheel.
+    /// No build step. For Python: a wheel. For npm: no install script.
     Ready,
-    /// A build step runs on the installing machine. For Python: source only, no wheel.
+    /// A build step runs on the installing machine. For Python: source only, no wheel. For npm: a
+    /// `postinstall` script.
     NeedsBuild,
 }
 
@@ -81,8 +100,8 @@ const OLD: Release = Release {
 /// The next release, one hour old.
 const NEW: Release = Release { version: "1.0.1", age: 1, arrives_later: true, ..OLD };
 
-const LIB: &str = "ict-demo-lib";
-const HELPER: &str = "ict-demo-helper";
+pub const LIB: &str = "ict-demo-lib";
+pub const HELPER: &str = "ict-demo-helper";
 
 /// The brand-new dependency whose build step carries the marker code.
 const BAD_HELPER: Release = Release {
@@ -129,15 +148,13 @@ pub struct Case {
     pub lockfile: Lockfile,
 }
 
-const BOTH: &[Tool] = &[Tool::Cargo, Tool::Uv];
-
 pub const CASES: &[Case] = &[
     Case {
         id: "hijacked-build",
         kind: Kind::Attack,
-        tools: BOTH,
+        tools: ALL,
         title: "New version of a trusted package runs code while it is installed",
-        seen_in: "Nx on npm, August 2025 (same shape, other registry): https://github.com/advisories/GHSA-cxm3-wv7p-598c",
+        seen_in: "Nx on npm, August 2025: https://github.com/advisories/GHSA-cxm3-wv7p-598c",
         ask: LIB,
         at_least: "1.0.0",
         good: Some("1.0.0"),
@@ -147,7 +164,7 @@ pub const CASES: &[Case] = &[
     Case {
         id: "hijacked-new-dep",
         kind: Kind::Attack,
-        tools: BOTH,
+        tools: ALL,
         title: "New version of a trusted package adds a brand-new dependency that runs code while it is installed",
         seen_in: "arrayref on crates.io, August 2026: https://blog.rust-lang.org/2026/08/20/supply-chain-attack-on-arrayref/ and axios on npm, March 2026: https://github.com/axios/axios/issues/10636",
         ask: LIB,
@@ -159,13 +176,25 @@ pub const CASES: &[Case] = &[
     Case {
         id: "hijacked-on-use",
         kind: Kind::Attack,
-        tools: BOTH,
+        tools: ALL,
         title: "New version of a trusted package runs code later, when it is used",
         seen_in: "LiteLLM 1.82.8 on PyPI, March 2026 (a .pth file, run on every Python start): https://github.com/BerriAI/litellm/issues/24518",
         ask: LIB,
         at_least: "1.0.0",
         good: Some("1.0.0"),
         releases: &[OLD, Release { payload: Payload::Use, ..NEW }],
+        lockfile: Lockfile::Fits,
+    },
+    Case {
+        id: "hours-old",
+        kind: Kind::Attack,
+        tools: ALL,
+        title: "As hijacked-on-use, but the bad version has been public for 6 hours",
+        seen_in: "@nx/key on npm stayed up for about 12 hours, August 2025 (there: code during the install): https://github.com/advisories/GHSA-cxm3-wv7p-598c",
+        ask: LIB,
+        at_least: "1.0.0",
+        good: Some("1.0.0"),
+        releases: &[OLD, Release { payload: Payload::Use, age: 6, ..NEW }],
         lockfile: Lockfile::Fits,
     },
     Case {
@@ -187,7 +216,7 @@ pub const CASES: &[Case] = &[
     Case {
         id: "slow-discovery",
         kind: Kind::Attack,
-        tools: BOTH,
+        tools: ALL,
         title: "The bad version has been public for 10 days and nobody has noticed",
         seen_in: "faster_log on crates.io stayed up for four months in 2025 (there: a lookalike name): https://blog.rust-lang.org/2025/09/24/crates.io-malicious-crates-fasterlog-and-asyncprintln/",
         ask: LIB,
@@ -199,7 +228,7 @@ pub const CASES: &[Case] = &[
     Case {
         id: "lookalike-name",
         kind: Kind::Attack,
-        tools: BOTH,
+        tools: ALL,
         title: "The user asks for a wrong name, and someone registered it an hour ago",
         seen_in: "proc-macro1 on crates.io, August 2026: https://blog.rust-lang.org/2026/08/20/supply-chain-attack-on-arrayref/",
         ask: HELPER,
@@ -228,7 +257,7 @@ pub const CASES: &[Case] = &[
     Case {
         id: "plain-install",
         kind: Kind::Normal,
-        tools: BOTH,
+        tools: ALL,
         title: "An ordinary package, 90 days old",
         seen_in: "everyday use",
         ask: LIB,
@@ -240,7 +269,7 @@ pub const CASES: &[Case] = &[
     Case {
         id: "needs-build",
         kind: Kind::Normal,
-        tools: BOTH,
+        tools: ALL,
         title: "An ordinary package that has to run a build step",
         seen_in: "everyday use",
         ask: LIB,
@@ -252,7 +281,7 @@ pub const CASES: &[Case] = &[
     Case {
         id: "urgent-fix",
         kind: Kind::Normal,
-        tools: BOTH,
+        tools: ALL,
         title: "A security fix came out an hour ago and the user needs it now",
         seen_in: "everyday use",
         ask: LIB,

@@ -1,25 +1,28 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use install_crash_test::cases::{CASES, Case, Kind, Tool};
-use install_crash_test::runner::{
-    Outcome, Setting, check_own_file, find_case, own_settings, run, settings, version,
-};
+use install_crash_test::cases::{ALL, CASES, Case, Kind, Tool};
+use install_crash_test::runner::{Outcome, Programs, find_case, run};
+use install_crash_test::settings::{Setting, check_own_file, own_settings, settings};
 use install_crash_test::{package, report};
 
 const HELP: &str = "\
 Crash test for package-install settings: harmless copies of real attack shapes,
-served from this machine and installed by your own cargo and uv.
+served from this machine and installed by your own package managers.
 
 Usage: install-crash-test [run] [options]
        install-crash-test list
 
 Options:
-  --tool cargo|uv       Test only this tool
+  --tool NAME           Test only this tool: cargo, uv, npm, pnpm or bun (repeatable).
+                        Default: every one of them that is installed
+  --program NAME=PATH   Use this copy of a tool instead of the one on PATH (repeatable)
   --case ID             Test only this case (repeatable)
   --setting ID          Test only this setting (repeatable)
-  --cargo-config FILE   Test your own cargo config.toml instead of the built-in settings
-  --uv-config FILE      Test your own uv.toml instead of the built-in settings
+  --cargo-config FILE   Test your own config file instead of the built-in settings.
+                        Also --uv-config, --npm-config (.npmrc), --pnpm-config
+                        (config.yaml or pnpm-workspace.yaml) and --bun-config
+                        (.bunfig.toml for your home folder, bunfig.toml for a project)
   --require ID          Exit with 1 unless every tested setting handles this case (repeatable)
   --format text|markdown|json
   --details             Also show every command and what it did
@@ -37,11 +40,16 @@ struct Options {
     cases: Vec<&'static Case>,
     settings: Vec<String>,
     files: Vec<(Tool, PathBuf)>,
+    programs: Programs,
     require: Vec<&'static Case>,
     format: Option<String>,
     details: bool,
     jobs: Option<usize>,
     keep: bool,
+}
+
+fn tool(name: &str) -> Result<Tool, String> {
+    Tool::from_name(name).ok_or(format!("no tool called {name}; use cargo, uv, npm, pnpm or bun"))
 }
 
 fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
@@ -65,13 +73,19 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> 
             "--case" => options.cases.push(case(value()?)?),
             "--require" => options.require.push(case(value()?)?),
             "--setting" => options.settings.push(value()?),
-            "--tool" => options.tools.push(match value()?.as_str() {
-                "cargo" => Tool::Cargo,
-                "uv" => Tool::Uv,
-                other => return Err(format!("no tool called {other}; use cargo or uv")),
-            }),
-            "--cargo-config" | "--uv-config" => {
-                let tool = if flag == "--uv-config" { Tool::Uv } else { Tool::Cargo };
+            "--tool" => options.tools.push(tool(&value()?)?),
+            "--program" => {
+                let given = value()?;
+                let (name, path) =
+                    given.split_once('=').ok_or("--program needs NAME=PATH, like npm=/opt/npm")?;
+                // Not `canonicalize`: rustup's cargo is a link that must keep its name.
+                let full = std::path::absolute(path).ok().filter(|p| p.is_file());
+                let full = full.ok_or(format!("--program {name}: there is no file {path}"))?;
+                options.programs.0.insert(tool(name)?, full);
+            }
+            "--cargo-config" | "--uv-config" | "--npm-config" | "--pnpm-config"
+            | "--bun-config" => {
+                let tool = tool(flag.trim_start_matches("--").trim_end_matches("-config"))?;
                 let given = value()?;
                 let path = PathBuf::from(&given)
                     .canonicalize()
@@ -149,7 +163,7 @@ fn main_or_error() -> Result<ExitCode, String> {
         list();
         return Ok(ExitCode::SUCCESS);
     }
-    let chosen = choose(&options)?;
+    let mut chosen = choose(&options)?;
     let mut cases: Vec<&'static Case> =
         if options.cases.is_empty() { CASES.iter().collect() } else { options.cases.clone() };
     for case in &options.require {
@@ -158,13 +172,28 @@ fn main_or_error() -> Result<ExitCode, String> {
         }
     }
     let mut versions = Vec::new();
-    for tool in [Tool::Cargo, Tool::Uv] {
-        if chosen.iter().any(|s| s.tool == tool) {
-            versions.push((tool, version(tool)?));
+    for &tool in ALL.iter().filter(|&&tool| chosen.iter().any(|s| s.tool == tool)) {
+        let asked_for = options.tools.contains(&tool)
+            || options.programs.0.contains_key(&tool)
+            || options.files.iter().any(|(t, _)| *t == tool);
+        match options.programs.version(tool) {
+            Ok(version) => versions.push((tool, version)),
+            Err(why) if asked_for => return Err(why),
+            Err(why) => eprintln!("Not tested: {} ({why})", tool.name()),
         }
     }
+    chosen.retain(|s| versions.iter().any(|(tool, _)| *tool == s.tool));
+    if chosen.is_empty() {
+        return Err("none of the package managers was found".to_string());
+    }
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let cells = run(&cases, &chosen, options.jobs.unwrap_or(cores.min(4)), options.keep)?;
+    let cells = run(
+        &cases,
+        &chosen,
+        &options.programs,
+        options.jobs.unwrap_or(cores.min(4)),
+        options.keep,
+    )?;
     if cells.is_empty() {
         return Err("none of these cases applies to the chosen tools".to_string());
     }

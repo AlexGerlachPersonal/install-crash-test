@@ -2,8 +2,9 @@
 
 use std::fmt::Write;
 
-use crate::cases::{Case, Kind, Tool};
-use crate::runner::{Cell, Outcome, Setting, When};
+use crate::cases::{ALL, Case, Kind, Tool};
+use crate::runner::{Cell, Outcome, When};
+use crate::settings::Setting;
 
 /// The few words shown in a table cell.
 pub fn short(outcome: &Outcome) -> String {
@@ -12,8 +13,10 @@ pub fn short(outcome: &Outcome) -> String {
         Outcome::GotIn(When::Use) => "GOT IN later".into(),
         Outcome::SafeVersion(_) => "stopped".into(),
         Outcome::Refused => "refused".into(),
+        Outcome::Defused => "defused".into(),
         Outcome::Works => "works".into(),
         Outcome::Blocked => "BLOCKED".into(),
+        Outcome::Broken => "BROKEN".into(),
         Outcome::NotApplicable(_) => "n/a".into(),
         Outcome::Error(_) => "ERROR".into(),
     }
@@ -23,9 +26,11 @@ const LEGEND: &str = "\
 GOT IN        attack code ran during the install
 GOT IN later  attack code ran afterwards, when the package was used
 stopped       the safe version was installed instead
-refused       nothing was installed, so the attack was stopped too
+refused       the install was turned down before the bad package was fetched
+defused       the bad version IS on disk, but its install code did not run
 works         a normal install went through
 BLOCKED       a normal install was turned down: the price of the setting
+BROKEN        a normal package was installed without its build step and does not work
 n/a           the case says nothing about this setting (reason below)
 ERROR         the test itself failed, so there is no result
 ";
@@ -38,7 +43,7 @@ struct Table {
 
 fn tables(cells: &[Cell], settings: &[Setting]) -> Vec<Table> {
     let mut out = Vec::new();
-    for tool in [Tool::Cargo, Tool::Uv] {
+    for &tool in ALL {
         let columns: Vec<&Setting> = settings.iter().filter(|s| s.tool == tool).collect();
         let mut cases: Vec<&'static Case> = Vec::new();
         for cell in cells.iter().filter(|c| c.tool == tool) {

@@ -14,8 +14,13 @@ const K: [u32; 64] = [
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
-/// SHA-256 as lowercase hex. cargo and uv both check it, so a mistake here fails every install.
+/// SHA-256 as lowercase hex.
 pub fn sha256_hex(data: &[u8]) -> String {
+    sha256(data).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The package managers check this, so a mistake here fails every install.
+fn sha256(data: &[u8]) -> [u8; 32] {
     let mut h: [u32; 8] = [
         0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
         0x5be0cd19,
@@ -53,7 +58,25 @@ pub fn sha256_hex(data: &[u8]) -> String {
             *sum = sum.wrapping_add(part);
         }
     }
-    h.iter().map(|x| format!("{x:08x}")).collect()
+    let mut out = [0; 32];
+    for (bytes, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(h) {
+        *bytes = word.to_be_bytes();
+    }
+    out
+}
+
+/// The `sha256-...` form that npm registries use.
+pub fn sha256_integrity(data: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::from("sha256-");
+    for part in sha256(data).chunks(3) {
+        let bits = (0..3).fold(0, |all, i| all << 8 | u32::from(*part.get(i).unwrap_or(&0)));
+        for i in 0..4 {
+            let letter = LETTERS[(bits >> (18 - 6 * i) & 63) as usize];
+            out.push(if i <= part.len() { letter as char } else { '=' });
+        }
+    }
+    out
 }
 
 fn crc32(data: &[u8]) -> u32 {
@@ -165,6 +188,12 @@ mod tests {
         ] {
             assert_eq!(sha256_hex(input), want);
         }
+    }
+
+    /// Expected value from `printf abc | openssl dgst -sha256 -binary | base64`.
+    #[test]
+    fn integrity_is_base64() {
+        assert_eq!(sha256_integrity(b"abc"), "sha256-ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=");
     }
 
     #[test]

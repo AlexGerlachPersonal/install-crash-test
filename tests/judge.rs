@@ -76,6 +76,53 @@ fn a_failure_after_fetching_the_bad_version_is_not_a_stop() {
     assert!(is_error(&judge(attack, &observed), "not counted as stopped"));
 }
 
+#[test]
+fn defused_needs_proof_that_the_bad_version_is_there() {
+    let attack = case("hijacked-build");
+    let bad = Some("ict-demo-lib 1.0.1");
+    // pnpm reports a failure although the package is in place.
+    for installed in [true, false] {
+        let mut observed = seen(installed, bad);
+        assert!(is_error(&judge(attack, &observed), "the bad version is there"));
+        observed.log.downloaded.push("ict-demo-lib 1.0.1".into());
+        assert_eq!(judge(attack, &observed), Outcome::Defused);
+        observed.ran_on_install = true;
+        assert_eq!(judge(attack, &observed), Outcome::GotIn(When::Install));
+    }
+}
+
+#[test]
+fn code_that_should_run_on_use_and_did_not_is_not_defused() {
+    let attack = case("hijacked-on-use");
+    let mut observed = seen(true, Some("ict-demo-lib 1.0.1"));
+    observed.log.downloaded.push("ict-demo-lib 1.0.1".into());
+    assert!(is_error(&judge(attack, &observed), "the bad version is there"));
+}
+
+#[test]
+fn a_package_without_its_build_step_is_broken() {
+    let normal = case("needs-build");
+    let unbuilt = Some("ict-demo-lib 1.0.0 (not built)");
+    assert_eq!(judge(normal, &seen(true, unbuilt)), Outcome::Broken);
+    assert_eq!(judge(normal, &seen(false, unbuilt)), Outcome::Blocked);
+    assert!(!Outcome::Broken.is_good() && Outcome::Defused.is_good());
+}
+
+#[test]
+fn javascript_attacks_are_proven_with_every_protection_off() {
+    for tool in [Tool::Npm, Tool::Pnpm, Tool::Bun] {
+        let mut cells = [
+            cell("hijacked-build", tool, "default", Outcome::Defused),
+            cell("hijacked-build", tool, "open", Outcome::GotIn(When::Install)),
+        ];
+        apply_controls(&mut cells);
+        assert_eq!(cells[0].outcome, Outcome::Defused);
+        cells[1].outcome = Outcome::Defused;
+        apply_controls(&mut cells);
+        assert!(is_error(&cells[0].outcome, "control run (open)"));
+    }
+}
+
 fn cell(id: &str, tool: Tool, setting: &'static str, outcome: Outcome) -> Cell {
     Cell { case: case(id), tool, setting, outcome, observed: Observed::default() }
 }

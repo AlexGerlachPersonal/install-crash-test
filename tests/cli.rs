@@ -30,7 +30,10 @@ fn unknown_names_are_errors_and_not_empty_runs() {
         ["--case", "nope"],
         ["--setting", "nope"],
         ["--require", "nope"],
-        ["--tool", "npm"],
+        ["--tool", "yarn"],
+        ["--program", "npm"],
+        ["--program", "npm=/does/not/exist"],
+        ["--program", "yarn=/bin/sh"],
         ["--format", "xml"],
         ["--jobs", "0"],
         ["--uv-config", "/does/not/exist"],
@@ -56,6 +59,7 @@ fn a_uv_file_that_reaches_beyond_the_test_folder_is_refused() {
         "\n[pip]\ntarget = \"/nowhere\"\n",
         "[pip]\nprefix = \"/nowhere\"\n",
         "pip.system = true\n",
+        "\"https-proxy\" = \"http://127.0.0.1:9\"\n",
         "pip = { link-mode = \"copy\", target = \"/nowhere\" }\n",
     ] {
         let out = run(text);
@@ -72,6 +76,67 @@ fn a_uv_file_that_reaches_beyond_the_test_folder_is_refused() {
     .map(|text| run(text).status.code());
     fs::remove_file(&file).unwrap();
     assert_eq!(harmless, [Some(0); 4]);
+}
+
+/// The files are checked before anything is run, so this needs none of the three tools.
+#[test]
+fn javascript_files_that_reach_beyond_the_test_folder_are_refused() {
+    for (tool, line) in [
+        ("npm", "prefix=/nowhere"),
+        ("npm", "  global = true"),
+        ("npm", "location=global"),
+        ("npm", "\"prefix\"=/nowhere"),
+        ("pnpm", "storeDir: /nowhere"),
+        ("pnpm", "store-dir: /nowhere"),
+        ("pnpm", "'modulesDir': /nowhere"),
+        ("pnpm", "httpsProxy: http://127.0.0.1:9"),
+        ("bun", "globalDir = \"/nowhere\""),
+        ("bun", "install.globalBinDir = \"/nowhere\""),
+    ] {
+        let file = std::env::temp_dir().join(format!("ict-js-{}-{tool}", std::process::id()));
+        fs::write(&file, format!("# prefix, storeDir and globalDir\n{line}\n")).unwrap();
+        let out = tool_with_file(tool, &file);
+        fs::remove_file(&file).unwrap();
+        assert_eq!(out.status.code(), Some(2), "{line}");
+        let message = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(message.contains("line 2") && message.contains("beyond"), "{message}");
+    }
+}
+
+fn tool_with_file(name: &str, file: &std::path::Path) -> Output {
+    tool(&[&format!("--{name}-config"), file.to_str().unwrap(), "--case", "plain-install"])
+}
+
+/// By default the tools that are there are tested, and the missing ones are named. A tool that was
+/// asked for must be there.
+#[test]
+fn a_missing_tool_is_said_and_never_passed_over() {
+    let folder = std::env::temp_dir().join(format!("ict-path-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    let on_path = |name: &str| {
+        let path = std::env::var_os("PATH").unwrap();
+        std::env::split_paths(&path).map(|p| p.join(name)).find(|p| p.is_file()).unwrap()
+    };
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_install-crash-test"))
+            .args(["--setting", "default", "--case", "plain-install"])
+            .args(args)
+            .env("PATH", &folder)
+            .output()
+            .unwrap()
+    };
+    let none = run(&[]);
+    for name in ["uv", "python3"] {
+        std::os::unix::fs::symlink(on_path(name), folder.join(name)).unwrap();
+    }
+    let (only_uv, asked) = (run(&[]), run(&["--tool", "uv", "--tool", "bun"]));
+    fs::remove_dir_all(&folder).unwrap();
+    assert_eq!((none.status.code(), asked.status.code()), (Some(2), Some(2)));
+    assert_eq!(only_uv.status.code(), Some(0), "{only_uv:?}");
+    let message = String::from_utf8_lossy(&only_uv.stderr).into_owned();
+    for name in ["cargo", "npm", "pnpm", "bun"] {
+        assert!(message.contains(&format!("Not tested: {name} ")), "{message}");
+    }
 }
 
 #[test]
@@ -120,7 +185,8 @@ fn settings_in_a_folder_above_the_test_are_refused() {
 #[test]
 fn exported_variables_do_not_leak_into_the_test() {
     let out = Command::new(env!("CARGO_BIN_EXE_install-crash-test"))
-        .args(["--setting", "default", "--case", "hijacked-build", "--format", "json"])
+        .args(["--tool", "cargo", "--tool", "uv", "--setting", "default"])
+        .args(["--case", "hijacked-build", "--format", "json"])
         .env("UV_EXCLUDE_NEWER", "3 days")
         .env("CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE", "3 days")
         .output()

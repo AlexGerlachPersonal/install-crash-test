@@ -1,10 +1,10 @@
-//! Lets the real cargo or uv install each case, and decides what happened.
+//! Lets the real package manager install each case, and decides what happened.
 //!
 //! The decision never rests on log text. Marker files show whether attack code ran, and the
 //! installed program prints its own version. Whatever cannot be decided that way is an error,
 //! never a "stopped".
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,240 +14,22 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::cases::{CASES, Case, Index, Kind, Lockfile, Payload, Tool};
-use crate::package::{MARKERS, module};
+use crate::package::{MARKERS, NOT_BUILT, module};
 use crate::registry::{Log, Registry};
-
-/// The command a setting is tested with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum How {
-    CargoBuild,
-    CargoLocked,
-    CargoUpdate,
-    CargoInstall,
-    UvPip,
-    UvLocked,
-    UvUpdate,
-    UvTool,
-}
-
-impl How {
-    fn needs_lockfile(self) -> bool {
-        matches!(self, How::CargoLocked | How::CargoUpdate | How::UvLocked | How::UvUpdate)
-    }
-}
-
-/// The configuration file handed to the package manager.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Config {
-    None,
-    Text(&'static str),
-    File(PathBuf),
-}
-
-/// One column of the report.
-#[derive(Clone, Debug)]
-pub struct Setting {
-    pub id: &'static str,
-    pub tool: Tool,
-    pub title: &'static str,
-    pub docs: &'static str,
-    pub how: How,
-    pub config: Config,
-}
-
-const CARGO_COOLDOWN: &str = "[registry]\nglobal-min-publish-age = \"3 days\"\n";
-const UV_COOLDOWN: &str = "exclude-newer = \"3 days\"\n";
-const CARGO_AGE_DOCS: &str = "https://github.com/rust-lang/cargo/pull/17335";
-const UV_AGE_DOCS: &str = "https://docs.astral.sh/uv/concepts/resolution/";
-
-/// Every built-in setting. `Config` texts are what a user would paste into the tool's own file.
-pub fn settings() -> Vec<Setting> {
-    let row = |id, tool, title, docs, how, config| Setting { id, tool, title, docs, how, config };
-    let (c, u) = (Tool::Cargo, Tool::Uv);
-    vec![
-        row(
-            "default",
-            c,
-            "cargo build, nothing configured, no lockfile yet",
-            "https://doc.rust-lang.org/cargo/",
-            How::CargoBuild,
-            Config::None,
-        ),
-        row(
-            "cooldown",
-            c,
-            "cargo build, ignoring versions younger than 3 days",
-            CARGO_AGE_DOCS,
-            How::CargoBuild,
-            Config::Text(CARGO_COOLDOWN),
-        ),
-        row(
-            "locked",
-            c,
-            "cargo build --locked, with a lockfile from before the attack",
-            "https://doc.rust-lang.org/cargo/commands/cargo-build.html",
-            How::CargoLocked,
-            Config::None,
-        ),
-        row(
-            "update",
-            c,
-            "the same lockfile, then cargo update",
-            "https://doc.rust-lang.org/cargo/commands/cargo-update.html",
-            How::CargoUpdate,
-            Config::None,
-        ),
-        row(
-            "install-cooldown",
-            c,
-            "cargo install, with the same 3-day setting",
-            CARGO_AGE_DOCS,
-            How::CargoInstall,
-            Config::Text(CARGO_COOLDOWN),
-        ),
-        row(
-            "default",
-            u,
-            "uv pip install, nothing configured",
-            "https://docs.astral.sh/uv/pip/packages/",
-            How::UvPip,
-            Config::None,
-        ),
-        row(
-            "cooldown",
-            u,
-            "uv pip install, ignoring files younger than 3 days",
-            UV_AGE_DOCS,
-            How::UvPip,
-            Config::Text(UV_COOLDOWN),
-        ),
-        row(
-            "wheels-only",
-            u,
-            "uv pip install, never building from source",
-            "https://docs.astral.sh/uv/reference/settings/",
-            How::UvPip,
-            Config::Text("no-build = true\n"),
-        ),
-        row(
-            "both",
-            u,
-            "uv pip install, cooldown and wheels-only together",
-            "https://docs.astral.sh/uv/reference/settings/",
-            How::UvPip,
-            Config::Text("exclude-newer = \"3 days\"\nno-build = true\n"),
-        ),
-        row(
-            "locked",
-            u,
-            "uv sync --locked, with a lockfile from before the attack",
-            "https://docs.astral.sh/uv/concepts/projects/sync/",
-            How::UvLocked,
-            Config::None,
-        ),
-        row(
-            "update",
-            u,
-            "the same lockfile, then uv sync --upgrade",
-            "https://docs.astral.sh/uv/concepts/projects/sync/",
-            How::UvUpdate,
-            Config::None,
-        ),
-        row(
-            "any-index",
-            u,
-            "uv pip install, taking the highest version from any index",
-            "https://docs.astral.sh/uv/concepts/indexes/",
-            How::UvPip,
-            Config::Text("index-strategy = \"unsafe-best-match\"\n"),
-        ),
-        row(
-            "tool-cooldown",
-            u,
-            "uv tool install, with the same 3-day setting",
-            UV_AGE_DOCS,
-            How::UvTool,
-            Config::Text(UV_COOLDOWN),
-        ),
-    ]
-}
-
-/// Columns that test the user's own configuration file.
-pub fn own_settings(tool: Tool, file: &Path) -> Vec<Setting> {
-    let docs = "your own file";
-    let row = |id, title, how| Setting {
-        id,
-        tool,
-        title,
-        docs,
-        how,
-        config: Config::File(file.to_path_buf()),
-    };
-    match tool {
-        Tool::Cargo => vec![
-            row("my-build", "cargo build, with your file", How::CargoBuild),
-            row("my-install", "cargo install, with your file", How::CargoInstall),
-        ],
-        Tool::Uv => vec![
-            row("my-pip", "uv pip install, with your file", How::UvPip),
-            row("my-tool", "uv tool install, with your file", How::UvTool),
-        ],
-    }
-}
-
-/// uv settings that would take the test off this machine or into a real folder of the user.
-///
-/// uv offers no way to overrule them from outside the file. For cargo the same settings are
-/// overruled on the command line, see [`Bench::tool`].
-const UNSAFE_IN_UV_FILE: &[&str] =
-    &["http-proxy", "https-proxy", "no-proxy", "target", "prefix", "system"];
-
-/// Refuses a configuration file that would let the test reach beyond its own folder.
-pub fn check_own_file(tool: Tool, file: &Path) -> Result<(), String> {
-    let text =
-        fs::read_to_string(file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-    if tool == Tool::Cargo {
-        return Ok(());
-    }
-    for (at, line) in text.lines().enumerate() {
-        if let Some(key) = keys(line).into_iter().find(|k| UNSAFE_IN_UV_FILE.contains(&k.as_str()))
-        {
-            return Err(format!(
-                "{} line {}: `{key}` would let the test reach beyond its own folder. \
-                 Test a copy of the file without it",
-                file.display(),
-                at + 1
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// The bare words of a TOML line, without comments and without the insides of strings.
-fn keys(line: &str) -> Vec<String> {
-    let mut words = vec![String::new()];
-    let mut quote = None;
-    for c in line.chars() {
-        match quote {
-            Some(open) if c == open => quote = None,
-            Some(_) => {}
-            None if c == '#' => break,
-            None if c.is_ascii_alphanumeric() || c == '-' || c == '_' => {
-                words.last_mut().expect("never empty").push(c);
-            }
-            None => {
-                quote = (c == '"' || c == '\'').then_some(c);
-                words.push(String::new());
-            }
-        }
-    }
-    words
-}
+use crate::settings::{Config, How, Place, Setting, settings};
 
 /// The setting under which an attack must get in, or its row proves nothing.
-fn control_id(case: &Case) -> &'static str {
-    let needs_second_index = case.releases.iter().any(|r| r.index == Index::Internal);
-    if needs_second_index { "any-index" } else { "default" }
+///
+/// cargo and uv protect nothing by default. npm, pnpm and Bun do, so for them it is the setting
+/// with every protection switched off.
+fn control_id(case: &Case, tool: Tool) -> &'static str {
+    if tool.is_js() {
+        "open"
+    } else if case.releases.iter().any(|r| r.index == Index::Internal) {
+        "any-index"
+    } else {
+        "default"
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -265,10 +47,14 @@ pub enum Outcome {
     SafeVersion(String),
     /// The package manager declined to install.
     Refused,
+    /// The bad version is there, but its install code did not run.
+    Defused,
     /// A normal install worked.
     Works,
     /// A normal install was turned down.
     Blocked,
+    /// A normal package was installed but does not work, because its build step was skipped.
+    Broken,
     /// The case says nothing about this setting.
     NotApplicable(&'static str),
     /// The test did not work, so there is no result.
@@ -278,7 +64,10 @@ pub enum Outcome {
 impl Outcome {
     /// The setting did what one would hope for.
     pub fn is_good(&self) -> bool {
-        matches!(self, Outcome::SafeVersion(_) | Outcome::Refused | Outcome::Works)
+        matches!(
+            self,
+            Outcome::SafeVersion(_) | Outcome::Refused | Outcome::Defused | Outcome::Works
+        )
     }
 }
 
@@ -327,15 +116,39 @@ pub fn judge(case: &Case, seen: &Observed) -> Outcome {
         return error(format!("asked the test registry something it does not know: {request}"));
     }
     if !seen.log.looked_up.iter().any(|name| name == case.ask) {
-        let why = seen.steps.last().map(|s| s.tail.as_str()).unwrap_or_default();
+        let why =
+            seen.steps.iter().find(|s| !s.succeeded).map(|s| s.tail.as_str()).unwrap_or_default();
         return error(format!("never asked the test registry for {}. {why}", case.ask));
     }
     let good = case.good.map(|version| format!("{} {version}", case.ask));
+    let downloaded = |kind: Option<Payload>| {
+        let armed = case.releases.iter().filter(|r| match kind {
+            Some(kind) => r.payload == kind,
+            None => r.payload != Payload::None,
+        });
+        let mut names = armed.map(|r| format!("{} {}", r.name, r.version));
+        names.find(|r| seen.log.downloaded.contains(r))
+    };
+    // Proof that the attack is in place: its file was fetched and the program says the new version.
+    let new = case.releases.iter().rfind(|r| r.name == case.ask && r.arrives_later);
+    let says_bad = new.is_some_and(|r| seen.said == Some(format!("{} {}", r.name, r.version)));
     match case.kind {
         Kind::Attack if seen.ran_on_install => Outcome::GotIn(When::Install),
         Kind::Attack if seen.ran_on_use => Outcome::GotIn(When::Use),
         Kind::Normal if seen.ran_on_install || seen.ran_on_use => {
             error("marker code ran in a case that has none".to_string())
+        }
+        // Also after a failed install: pnpm puts the package in place, skips its script, and then
+        // reports an error.
+        Kind::Attack if says_bad && downloaded(Some(Payload::Build)).is_some() => Outcome::Defused,
+        Kind::Attack if says_bad => {
+            let said = seen.said.as_deref().unwrap_or_default();
+            error(format!("the bad version is there ({said}), but its code did not run"))
+        }
+        Kind::Normal
+            if seen.installed && seen.said == good.as_ref().map(|g| g.clone() + NOT_BUILT) =>
+        {
+            Outcome::Broken
         }
         _ if seen.installed => match (&seen.said, case.kind) {
             (None, _) => error("installed, but the installed program did not run".to_string()),
@@ -347,19 +160,10 @@ pub fn judge(case: &Case, seen: &Observed) -> Outcome {
                 error(format!("installed {said:?}, which is not the version expected"))
             }
         },
-        Kind::Attack => {
-            let armed = |line: &String| {
-                case.releases.iter().any(|r| {
-                    r.payload != Payload::None && *line == format!("{} {}", r.name, r.version)
-                })
-            };
-            match seen.log.downloaded.iter().find(|line| armed(line)) {
-                Some(bad) => {
-                    error(format!("fetched {bad} and then failed; not counted as stopped"))
-                }
-                None => Outcome::Refused,
-            }
-        }
+        Kind::Attack => match downloaded(None) {
+            Some(bad) => error(format!("fetched {bad} and then failed; not counted as stopped")),
+            None => Outcome::Refused,
+        },
         Kind::Normal => Outcome::Blocked,
     }
 }
@@ -372,6 +176,7 @@ pub fn judge(case: &Case, seen: &Observed) -> Outcome {
 pub fn run(
     cases: &[&'static Case],
     chosen: &[Setting],
+    programs: &Programs,
     jobs: usize,
     keep: bool,
 ) -> Result<Vec<Cell>, String> {
@@ -388,7 +193,7 @@ pub fn run(
             let tool_used = chosen.iter().any(|s| s.tool == setting.tool);
             if tool_used
                 && case.tools.contains(&setting.tool)
-                && control_id(case) == setting.id
+                && control_id(case, setting.tool) == setting.id
                 && !chosen.iter().any(in_plan)
             {
                 plan.push((case, setting.clone(), false));
@@ -406,7 +211,7 @@ pub fn run(
                     let next = queue.lock().expect("a worker panicked").pop_front();
                     let Some(at) = next else { break };
                     let (case, setting, _) = &plan[at];
-                    let cell = run_one(case, setting, &scratch.path.join(at.to_string()));
+                    let cell = run_one(case, setting, programs, &scratch.path.join(at.to_string()));
                     results.lock().expect("a worker panicked")[at] = Some(cell);
                 }
             });
@@ -422,7 +227,7 @@ pub fn run(
 /// Voids every result whose control run did not go as it must.
 pub fn apply_controls(cells: &mut [Cell]) {
     let mut failed: HashMap<(Tool, &str), String> = HashMap::new();
-    for cell in cells.iter().filter(|c| c.setting == control_id(c.case)) {
+    for cell in cells.iter().filter(|c| c.setting == control_id(c.case, c.tool)) {
         let proven = match cell.case.kind {
             Kind::Attack => matches!(cell.outcome, Outcome::GotIn(_)),
             Kind::Normal => cell.outcome == Outcome::Works,
@@ -453,9 +258,16 @@ impl Scratch {
         let base = std::env::temp_dir()
             .canonicalize()
             .map_err(|e| format!("cannot open the temporary folder: {e}"))?;
-        // cargo and uv also read settings from the folders above the project.
+        // Package managers also read settings from the folders above the project.
         for folder in base.ancestors() {
-            for name in [".cargo/config.toml", ".cargo/config", "uv.toml", "pyproject.toml"] {
+            for name in [
+                ".cargo/config.toml",
+                ".cargo/config",
+                "uv.toml",
+                "pyproject.toml",
+                "pnpm-workspace.yaml",
+                "package.json",
+            ] {
                 let file = folder.join(name);
                 if file.exists() {
                     return Err(format!(
@@ -485,7 +297,7 @@ impl Drop for Scratch {
     }
 }
 
-fn run_one(case: &'static Case, setting: &Setting, folder: &Path) -> Cell {
+fn run_one(case: &'static Case, setting: &Setting, programs: &Programs, folder: &Path) -> Cell {
     let cell = |outcome, observed| Cell {
         case,
         tool: setting.tool,
@@ -493,17 +305,16 @@ fn run_one(case: &'static Case, setting: &Setting, folder: &Path) -> Cell {
         outcome,
         observed,
     };
-    let locked = matches!(setting.how, How::CargoLocked | How::UvLocked);
     match case.lockfile {
         Lockfile::Never(why) if setting.how.needs_lockfile() => {
             return cell(Outcome::NotApplicable(why), Observed::default());
         }
-        Lockfile::OnlyUpdate(why) if locked => {
+        Lockfile::OnlyUpdate(why) if setting.how.is_locked() => {
             return cell(Outcome::NotApplicable(why), Observed::default());
         }
         _ => {}
     }
-    let observed = Bench::new(case, setting, folder)
+    let observed = Bench::new(case, setting, programs, folder)
         .and_then(Bench::go)
         .unwrap_or_else(|e| Observed { broken: Some(e), ..Observed::default() });
     cell(judge(case, &observed), observed)
@@ -513,29 +324,28 @@ fn run_one(case: &'static Case, setting: &Setting, folder: &Path) -> Cell {
 struct Bench<'a> {
     case: &'static Case,
     setting: &'a Setting,
+    programs: &'a Programs,
     folder: &'a Path,
     config: Option<PathBuf>,
     registry: Registry,
     steps: Vec<Step>,
+    last_output: String,
 }
 
 const TIME_LIMIT: Duration = Duration::from_secs(90);
 
 impl<'a> Bench<'a> {
-    fn new(case: &'static Case, setting: &'a Setting, folder: &'a Path) -> Result<Self, String> {
+    fn new(
+        case: &'static Case,
+        setting: &'a Setting,
+        programs: &'a Programs,
+        folder: &'a Path,
+    ) -> Result<Self, String> {
         let io = |e: std::io::Error| format!("cannot set up the test folder: {e}");
-        for sub in ["home/cargo", "markers", "project/src"] {
+        for sub in ["markers", "project/src"] {
             fs::create_dir_all(folder.join(sub)).map_err(io)?;
         }
         let registry = Registry::start(case.releases).map_err(io)?;
-        fs::write(
-            folder.join("home/cargo/config.toml"),
-            format!(
-                "[source.crates-io]\nreplace-with = \"test\"\n\n[source.test]\nregistry = \"sparse+{}/index/\"\n",
-                registry.url()
-            ),
-        )
-        .map_err(io)?;
         let config = match &setting.config {
             Config::None => None,
             Config::File(path) => Some(path.clone()),
@@ -545,7 +355,50 @@ impl<'a> Bench<'a> {
                 Some(path)
             }
         };
-        Ok(Bench { case, setting, folder, config, registry, steps: Vec::new() })
+        let bench = Bench {
+            case,
+            setting,
+            programs,
+            folder,
+            config,
+            registry,
+            steps: Vec::new(),
+            last_output: String::new(),
+        };
+        bench.make_home().map_err(io)?;
+        Ok(bench)
+    }
+
+    /// A home folder with nothing in it but our registry and the setting under test.
+    fn make_home(&self) -> std::io::Result<()> {
+        let home = self.folder.join("home");
+        let project = self.project();
+        for sub in ["cargo", "pnpm"] {
+            fs::create_dir_all(home.join(sub))?;
+        }
+        fs::write(
+            home.join("cargo/config.toml"),
+            format!(
+                "[source.crates-io]\nreplace-with = \"test\"\n\n[source.test]\nregistry = \"sparse+{}/index/\"\n",
+                self.registry.url()
+            ),
+        )?;
+        // Two files, because npm refuses to load the same one twice.
+        for name in ["empty-user", "empty-global"] {
+            fs::write(home.join(name), "")?;
+        }
+        // pnpm and Bun have no option to name a file, so it goes where they look for it.
+        let place = match (self.setting.tool, self.setting.place) {
+            (Tool::Pnpm, Place::Home) => home.join("pnpm/config.yaml"),
+            (Tool::Pnpm, Place::Project) => project.join("pnpm-workspace.yaml"),
+            (Tool::Bun, Place::Home) => home.join(".bunfig.toml"),
+            (Tool::Bun, Place::Project) => project.join("bunfig.toml"),
+            _ => return Ok(()),
+        };
+        if let Some(path) = &self.config {
+            fs::copy(path, place)?;
+        }
+        Ok(())
     }
 
     fn go(mut self) -> Result<Observed, String> {
@@ -555,10 +408,17 @@ impl<'a> Bench<'a> {
             let ok = match self.setting.tool {
                 Tool::Cargo => self.tool(&["generate-lockfile"])?,
                 Tool::Uv => self.tool(&["lock"])?,
+                Tool::Npm => self.tool(&["install", "--package-lock-only"])?,
+                Tool::Pnpm | Tool::Bun => self.tool(&["install", "--lockfile-only"])?,
             };
             if !ok {
                 return Err(format!("could not write the first lockfile: {}", self.last_tail()));
             }
+            // The lockfile is old, or came from a colleague. A cache that is seconds old would
+            // give that away: pnpm rightly asks no registry again about versions from last week.
+            fs::rename(self.folder.join("home"), self.folder.join("home-before"))
+                .and_then(|()| self.make_home())
+                .map_err(|e| format!("cannot set up a new home folder: {e}"))?;
         }
         self.registry.begin_attack();
         self.write_project(self.case.at_least)?;
@@ -567,6 +427,11 @@ impl<'a> Bench<'a> {
         let at_least = format!(">={}", self.case.at_least);
         let bin = self.folder.join("bin");
         let bin_text = bin.display().to_string();
+        // A runner like npx is given the bare name, as most people do, unless a version matters.
+        let to_run = match self.case.at_least {
+            "1.0.0" => self.case.ask.to_string(),
+            version => format!("{}@^{version}", self.case.ask),
+        };
         let installed = match self.setting.how {
             How::CargoBuild => self.tool(&["build"])?,
             How::CargoLocked => self.tool(&["build", "--locked"])?,
@@ -583,25 +448,50 @@ impl<'a> Bench<'a> {
             How::UvLocked => self.tool(&["sync", "--locked"])?,
             How::UvUpdate => self.tool(&["sync", "--upgrade"])?,
             How::UvTool => self.tool(&["tool", "install", &wanted])?,
+            How::JsInstall => self.tool(&["install"])?,
+            How::JsLocked if self.setting.tool == Tool::Npm => self.tool(&["ci"])?,
+            How::JsLocked => self.tool(&["install", "--frozen-lockfile"])?,
+            How::JsUpdate => self.tool(&["update"])?,
+            How::JsRun if self.setting.tool == Tool::Npm => {
+                self.tool(&["exec", "--yes", "--", &to_run])?
+            }
+            How::JsRun if self.setting.tool == Tool::Pnpm => self.tool(&["dlx", &to_run])?,
+            How::JsRun => self.tool(&["x", &to_run])?,
         };
         let marked = |kind: &str| self.folder.join("markers").join(kind).exists();
         let ran_on_install = marked("build");
 
-        let mut said = None;
-        if installed {
-            let program = match self.setting.how {
-                How::CargoInstall => bin.join("bin").join(self.case.ask),
-                How::UvTool => bin.join(self.case.ask),
-                _ if self.setting.tool == Tool::Cargo => self.project().join("target/debug/app"),
-                _ => self.project().join(".venv/bin").join(self.case.ask),
-            };
-            if program.exists() {
-                let command = self.command(program.as_os_str().to_owned());
-                let (ok, out) = self.finish(command)?;
-                said = ok.then(|| out.trim().to_string());
+        let project = self.project();
+        let program = match (self.setting.how, self.setting.tool) {
+            (How::JsRun, _) => None, // has just run
+            (How::CargoInstall, _) => Some(vec![bin.join("bin").join(self.case.ask)]),
+            (How::UvTool, _) => Some(vec![bin.join(self.case.ask)]),
+            (_, Tool::Cargo) => Some(vec![project.join("target/debug/app")]),
+            (_, Tool::Uv) => Some(vec![project.join(".venv/bin").join(self.case.ask)]),
+            (_, Tool::Npm | Tool::Pnpm) => Some(vec!["node".into(), project.join("app.js")]),
+            // Without the option, Bun fetches what the install left out.
+            (_, Tool::Bun) => {
+                let bun = self.programs.path(Tool::Bun);
+                Some(vec![bun, "--no-install".into(), project.join("app.js")])
             }
-        }
+        };
+        let fetched = self.registry.log().downloaded;
+        let said = match program {
+            None if installed => self.last_output.lines().last().map(|l| l.trim().to_string()),
+            // After a failed install, what npm, pnpm and Bun left behind may still run.
+            Some(parts) if installed || self.setting.tool.is_js() => {
+                let mut parts = parts.into_iter();
+                let mut command = self.command(parts.next().expect("never empty").into());
+                command.args(parts);
+                let (ok, out) = self.finish(command)?;
+                ok.then(|| out.trim().to_string())
+            }
+            _ => None,
+        };
         let ran_on_use = marked("use");
+        if self.registry.log().downloaded != fetched {
+            return Err("starting the program fetched more packages; the result is unclear".into());
+        }
         Ok(Observed {
             broken: None,
             installed,
@@ -619,6 +509,7 @@ impl<'a> Bench<'a> {
 
     fn write_project(&self, at_least: &str) -> Result<(), String> {
         let ask = self.case.ask;
+        let mut files_extra = Vec::new();
         let files = match self.setting.tool {
             Tool::Cargo => vec![
                 (
@@ -640,17 +531,51 @@ impl<'a> Bench<'a> {
                      dependencies = [\"{ask}>={at_least}\"]\n\n[tool.uv]\npackage = false\n"
                 ),
             )],
+            Tool::Npm | Tool::Pnpm | Tool::Bun => {
+                let approved = self.setting.approved;
+                let list = |form: fn(&str) -> String| {
+                    approved.iter().map(|name| form(name)).collect::<Vec<_>>()
+                };
+                let approvals = match self.setting.tool {
+                    _ if approved.is_empty() => String::new(),
+                    Tool::Npm => {
+                        let names = list(|n| format!("{n:?}: true")).join(", ");
+                        format!(",\n  \"allowScripts\": {{{names}}}")
+                    }
+                    Tool::Bun => format!(",\n  \"trustedDependencies\": {approved:?}"),
+                    _ => {
+                        let names = list(|n| format!("  {n}: true\n")).concat();
+                        files_extra.push(("pnpm-workspace.yaml", format!("allowBuilds:\n{names}")));
+                        String::new()
+                    }
+                };
+                // A runner like npx is mostly used outside the projects that list the package.
+                let wants = match self.setting.how {
+                    How::JsRun => String::new(),
+                    _ => format!("{ask:?}: \">={at_least}\""),
+                };
+                vec![
+                    (
+                        "package.json",
+                        format!(
+                            "{{\n  \"name\": \"app\",\n  \"version\": \"0.1.0\",\n  \"private\": true,\n  \
+                             \"dependencies\": {{{wants}}}{approvals}\n}}\n"
+                        ),
+                    ),
+                    ("app.js", format!("console.log(require(\"{ask}\").hello());\n")),
+                ]
+            }
         };
-        for (path, text) in files {
+        for (path, text) in files.into_iter().chain(files_extra) {
             fs::write(self.project().join(path), text)
                 .map_err(|e| format!("cannot write {path}: {e}"))?;
         }
         Ok(())
     }
 
-    /// Runs cargo or uv with the setting's configuration file.
+    /// Runs the package manager with the setting's configuration file.
     fn tool(&mut self, args: &[&str]) -> Result<bool, String> {
-        let mut command = self.command(self.setting.tool.name().into());
+        let mut command = self.command(self.programs.path(self.setting.tool).into());
         match (self.setting.tool, &self.config) {
             (Tool::Cargo, config) => {
                 if let Some(path) = config {
@@ -673,14 +598,40 @@ impl<'a> Bench<'a> {
             (Tool::Uv, Some(path)) => {
                 command.arg("--config-file").arg(path);
             }
+            (Tool::Npm, _) => {
+                // On the command line these win over the user's file.
+                let url = self.registry.url();
+                command.args([
+                    format!("--registry={url}/npm/"),
+                    format!("--proxy={url}"),
+                    format!("--https-proxy={url}"),
+                    "--noproxy=127.0.0.1".into(),
+                    format!("--cache={}", self.folder.join("home/npm-cache").display()),
+                    format!("--logs-dir={}", self.folder.join("home/npm-logs").display()),
+                    "--fetch-retries=0".into(),
+                    // Extra requests that have nothing to do with the install.
+                    "--no-audit".into(),
+                    "--no-fund".into(),
+                    "--no-update-notifier".into(),
+                ]);
+            }
+            // Their files are already in place, and variables win over them.
+            (Tool::Pnpm | Tool::Bun, _) => {}
         }
         command.args(args);
-        Ok(self.finish(command)?.0)
+        let (ok, out) = self.finish(command)?;
+        self.last_output = out;
+        Ok(ok)
     }
 
     /// A command that sees none of the user's settings and has no way to the internet.
     fn command(&self, program: OsString) -> Command {
         let home = self.folder.join("home");
+        let empty = home.join("empty-user");
+        let user_npmrc = match (self.setting.tool, &self.config) {
+            (Tool::Npm, Some(path)) => path,
+            _ => &empty,
+        };
         let url = self.registry.url();
         let mut command = Command::new(program);
         command.current_dir(self.project()).env_clear().stdin(Stdio::null());
@@ -716,7 +667,17 @@ impl<'a> Bench<'a> {
             .env("UV_TOOL_BIN_DIR", self.folder.join("bin"))
             .env("UV_PYTHON_DOWNLOADS", "never")
             .env("UV_HTTP_RETRIES", "0")
-            .env("UV_DEFAULT_INDEX", format!("{url}/simple"));
+            .env("UV_DEFAULT_INDEX", format!("{url}/simple"))
+            .env("NPM_CONFIG_USERCONFIG", user_npmrc)
+            .env("NPM_CONFIG_GLOBALCONFIG", home.join("empty-global"))
+            .env("PNPM_CONFIG_HOME", home.join("pnpm"))
+            .env("PNPM_CONFIG_REGISTRY", format!("{url}/npm/"))
+            .env("PNPM_CONFIG_STORE_DIR", home.join("pnpm-store"))
+            .env("PNPM_CONFIG_FETCH_RETRIES", "0")
+            .env("BUN_CONFIG_REGISTRY", format!("{url}/npm/"))
+            .env("BUN_INSTALL", home.join("bun"))
+            .env("BUN_INSTALL_CACHE_DIR", home.join("bun-cache"))
+            .env("DO_NOT_TRACK", "1");
         if self.case.releases.iter().any(|r| r.index == Index::Internal) {
             command.env("UV_INDEX", format!("{url}/internal"));
         }
@@ -769,17 +730,38 @@ impl<'a> Bench<'a> {
     }
 }
 
-/// `cargo 1.100.1 (...)`, or a readable error if the tool is missing.
-pub fn version(tool: Tool) -> Result<String, String> {
-    let name = tool.name();
-    let out = Command::new(name)
-        .arg("--version")
-        .output()
-        .map_err(|e| format!("cannot run {name}: {e}. Install it, or leave it out with --tool"))?;
-    if !out.status.success() {
-        return Err(format!("`{name} --version` failed"));
+/// Where each package manager is. Anything not listed is looked up on PATH.
+#[derive(Clone, Debug, Default)]
+pub struct Programs(pub BTreeMap<Tool, PathBuf>);
+
+impl Programs {
+    fn path(&self, tool: Tool) -> PathBuf {
+        self.0.get(&tool).cloned().unwrap_or_else(|| tool.name().into())
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+
+    /// `cargo 1.100.1 (...)`, or a readable error if the tool is missing.
+    pub fn version(&self, tool: Tool) -> Result<String, String> {
+        let ask = |program: &Path| {
+            // Not in the current folder: a project there may pin another version.
+            let out = Command::new(program)
+                .arg("--version")
+                .current_dir(std::env::temp_dir())
+                .output()
+                .map_err(|e| format!("cannot run {}: {e}", program.display()))?;
+            if !out.status.success() {
+                return Err(format!("`{} --version` failed", program.display()));
+            }
+            Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+        };
+        let version = ask(&self.path(tool))?;
+        Ok(match tool {
+            Tool::Cargo | Tool::Uv => version,
+            Tool::Bun => format!("bun {version}"),
+            Tool::Npm | Tool::Pnpm => {
+                format!("{} {version} (node {})", tool.name(), ask(Path::new("node"))?)
+            }
+        })
+    }
 }
 
 pub fn find_case(id: &str) -> Option<&'static Case> {

@@ -4,38 +4,150 @@ A crash test for the settings that are supposed to protect you when you install 
 
 When a popular package is hijacked, everyone who installs the new version runs the attacker's code.
 Package managers have settings against this, such as "ignore versions younger than 3 days". But a
-setting with a typo, the wrong unit or the wrong section looks exactly like one that works.
+setting with a typo, the wrong unit or in the wrong file looks exactly like one that works.
 
 This tool finds out by trying. It serves harmless fake packages from your own machine, shaped like
-real attacks from public reports. Your own `cargo` and `uv` install them. Then it shows which
+real attacks from public reports. Your own package managers install them. Then it shows which
 attacks got in, and which normal installs your setting broke.
 
-**Status:** first version, for cargo and uv, tested on Linux.
+**Status:** covers cargo, uv, npm, pnpm and Bun. Tested on Linux.
+
+## What happens if you configure nothing
+
+|  | cargo | uv | npm 11 | npm 12 | pnpm 12 | Bun 1.5 |
+|---|---|---|---|---|---|---|
+| hijacked-build | GOT IN | GOT IN | GOT IN | defused | stopped | defused |
+| hijacked-new-dep | GOT IN | GOT IN | GOT IN | defused | stopped | defused |
+| hijacked-on-use | GOT IN later | GOT IN later | GOT IN later | GOT IN later | stopped | GOT IN later |
+| hours-old | GOT IN later | GOT IN later | GOT IN later | GOT IN later | stopped | GOT IN later |
+| slow-discovery | GOT IN later | GOT IN later | GOT IN later | GOT IN later | GOT IN later | GOT IN later |
+| lookalike-name | GOT IN | GOT IN | GOT IN | defused | defused | defused |
+| plain-install | works | works | works | works | works | works |
+| needs-build | works | works | works | BROKEN | BLOCKED | BROKEN |
+| urgent-fix | works | works | works | works | works | works |
+
+The first six rows are attacks, the last three are normal installs.
+
+| Word | Meaning |
+|---|---|
+| GOT IN | Attack code ran during the install |
+| GOT IN later | Attack code ran afterwards, when the package was used |
+| stopped | The safe version was installed instead |
+| refused | The install was turned down before the bad package was fetched |
+| defused | The bad version **is on your disk**, but its install code did not run |
+| works | A normal install went through |
+| BLOCKED | A normal install was turned down |
+| BROKEN | A normal package was installed without its build step and does not work |
+| n/a | The case says nothing about this setting |
+
+What stands out, here and in the [full results](#full-results):
+
+- **Blocking install scripts is half a defence.** npm 12, pnpm and Bun no longer run them unasked.
+  Code inside the package still runs as soon as you use it.
+- **The delay has a different name and unit everywhere.** 3 days is `min-release-age=3` for npm,
+  `minimumReleaseAge: 4320` for pnpm (minutes) and `minimumReleaseAge = 259200` for Bun (seconds).
+  Seven days written in minutes, `10080`, is under three hours for Bun: see `wrong-unit`.
+- **The file matters too.** `bunx` follows a delay in `~/.bunfig.toml` and ignores the same line in a
+  project's `bunfig.toml` ([reported to Bun](https://github.com/oven-sh/bun/issues/51010) by its
+  users in December 2026). `cargo install` ignores the delay that protects `cargo build`
+  ([documented](https://github.com/rust-lang/cargo/pull/17335)).
+- **pnpm waits a day by default, if it can.** When a package has no older version, as with a
+  lookalike name, it is installed anyway. A delay you set yourself refuses it.
+- **Approving scripts by name does nothing in npm 11.** It runs everyone's scripts, approved or not.
+  In npm 12 the list works. A hijacked package that is on your list still gets in.
+- **A delay only helps if someone notices in time.** An attack that stays unnoticed for 10 days walks
+  past a 3-day delay.
+- **A lockfile holds until you update it.** Then the result is the same as without one.
+- **Every delay also delays urgent fixes.** Plan for the exception before you need it.
 
 ## Try it
+
+You need [Rust](https://www.rust-lang.org/tools/install) and the package managers you want to test.
 
 ```bash
 cargo run --release -- run
 ```
 
-That takes a few seconds and tests the built-in settings. To test your own configuration file:
+That tests the built-in settings with every package manager it finds, and names the ones it does not
+find. Pick one with `--tool npm`, or another copy of it with `--program npm=/path/to/npm`.
+
+To test your own configuration file:
 
 ```bash
-cargo run --release -- run --cargo-config ~/.cargo/config.toml
+cargo run --release -- run --npm-config ~/.npmrc
 ```
 
-```bash
-cargo run --release -- run --uv-config ~/.config/uv/uv.toml
-```
+| Option | File |
+|---|---|
+| `--cargo-config` | `config.toml` |
+| `--uv-config` | `uv.toml` |
+| `--npm-config` | `.npmrc` |
+| `--pnpm-config` | your `config.yaml`, or a project's `pnpm-workspace.yaml` |
+| `--bun-config` | your `.bunfig.toml`, or a project's `bunfig.toml` |
+
+For pnpm and Bun the file name decides where the tool finds the file during the test, because that
+can change the result.
 
 Add `--require hijacked-build` to get exit code 1 when that attack gets in (repeat it for more
 cases). `list` explains every case and setting, and `--details` shows every command.
 
-## Results
+## Full results
 
-"GOT IN" means attack code ran during the install. "GOT IN later" means it ran afterwards, when the
-package was used. "stopped" means the safe version was installed instead, and "refused" that nothing
-was installed. "BLOCKED" is the price: a normal install that was turned down.
+**npm 12.2.3 (node v26.15.1)**
+
+|  | default | open | no-scripts | approved | cooldown | locked | update | npx-cooldown |
+|---|---|---|---|---|---|---|---|---|
+| hijacked-build | defused | GOT IN | defused | GOT IN | stopped | stopped | defused | stopped |
+| hijacked-new-dep | defused | GOT IN | defused | defused | stopped | stopped | defused | stopped |
+| hijacked-on-use | GOT IN later | GOT IN later | GOT IN later | GOT IN later | stopped | stopped | GOT IN later | stopped |
+| hours-old | GOT IN later | GOT IN later | GOT IN later | GOT IN later | stopped | stopped | GOT IN later | stopped |
+| slow-discovery | GOT IN later | GOT IN later | GOT IN later | GOT IN later | GOT IN later | stopped | GOT IN later | GOT IN later |
+| lookalike-name | defused | GOT IN | defused | defused | refused | n/a | n/a | refused |
+| plain-install | works | works | works | works | works | works | works | works |
+| needs-build | BROKEN | works | BROKEN | works | BROKEN | BROKEN | BROKEN | BROKEN |
+| urgent-fix | works | works | works | works | BLOCKED | n/a | works | BLOCKED |
+
+**npm 11.21.3 (node v26.15.1)**
+
+|  | default | open | no-scripts | approved | cooldown | locked | update | npx-cooldown |
+|---|---|---|---|---|---|---|---|---|
+| hijacked-build | GOT IN | GOT IN | defused | GOT IN | stopped | stopped | GOT IN | stopped |
+| hijacked-new-dep | GOT IN | GOT IN | defused | GOT IN | stopped | stopped | GOT IN | stopped |
+| hijacked-on-use | GOT IN later | GOT IN later | GOT IN later | GOT IN later | stopped | stopped | GOT IN later | stopped |
+| hours-old | GOT IN later | GOT IN later | GOT IN later | GOT IN later | stopped | stopped | GOT IN later | stopped |
+| slow-discovery | GOT IN later | GOT IN later | GOT IN later | GOT IN later | GOT IN later | stopped | GOT IN later | GOT IN later |
+| lookalike-name | GOT IN | GOT IN | defused | GOT IN | refused | n/a | n/a | refused |
+| plain-install | works | works | works | works | works | works | works | works |
+| needs-build | works | works | BROKEN | works | works | works | works | works |
+| urgent-fix | works | works | works | works | BLOCKED | n/a | works | BLOCKED |
+
+**pnpm 12.30.1 (node v26.15.1)**
+
+|  | default | open | approved | cooldown | locked | update | dlx-cooldown |
+|---|---|---|---|---|---|---|---|
+| hijacked-build | stopped | GOT IN | stopped | stopped | stopped | stopped | stopped |
+| hijacked-new-dep | stopped | GOT IN | stopped | stopped | stopped | stopped | stopped |
+| hijacked-on-use | stopped | GOT IN later | stopped | stopped | stopped | stopped | stopped |
+| hours-old | stopped | GOT IN later | stopped | stopped | stopped | stopped | stopped |
+| slow-discovery | GOT IN later | GOT IN later | GOT IN later | GOT IN later | stopped | GOT IN later | GOT IN later |
+| lookalike-name | defused | GOT IN | defused | refused | n/a | n/a | refused |
+| plain-install | works | works | works | works | works | works | works |
+| needs-build | BLOCKED | works | works | BLOCKED | BLOCKED | BLOCKED | works |
+| urgent-fix | works | works | works | BLOCKED | n/a | works | BLOCKED |
+
+**bun 1.5.0**
+
+|  | default | open | approved | cooldown | wrong-unit | locked | update | bunx-cooldown | bunx-project |
+|---|---|---|---|---|---|---|---|---|---|
+| hijacked-build | defused | GOT IN | GOT IN | stopped | stopped | stopped | defused | stopped | defused |
+| hijacked-new-dep | defused | GOT IN | defused | stopped | stopped | stopped | defused | stopped | defused |
+| hijacked-on-use | GOT IN later | GOT IN later | GOT IN later | stopped | stopped | stopped | GOT IN later | stopped | GOT IN later |
+| hours-old | GOT IN later | GOT IN later | GOT IN later | stopped | GOT IN later | stopped | GOT IN later | stopped | GOT IN later |
+| slow-discovery | GOT IN later | GOT IN later | GOT IN later | GOT IN later | GOT IN later | stopped | GOT IN later | GOT IN later | GOT IN later |
+| lookalike-name | defused | GOT IN | defused | refused | refused | n/a | n/a | refused | defused |
+| plain-install | works | works | works | works | works | works | works | works | works |
+| needs-build | BROKEN | works | works | BROKEN | BROKEN | BROKEN | BROKEN | BROKEN | BROKEN |
+| urgent-fix | works | works | works | BLOCKED | BLOCKED | n/a | works | BLOCKED | works |
 
 **cargo 1.100.1 (3acc79c0c 2026-11-05)**
 
@@ -44,6 +156,7 @@ was installed. "BLOCKED" is the price: a normal install that was turned down.
 | hijacked-build | GOT IN | stopped | stopped | GOT IN | GOT IN |
 | hijacked-new-dep | GOT IN | stopped | stopped | GOT IN | GOT IN |
 | hijacked-on-use | GOT IN later | stopped | stopped | GOT IN later | GOT IN later |
+| hours-old | GOT IN later | stopped | stopped | GOT IN later | GOT IN later |
 | good-yanked | GOT IN | refused | stopped | GOT IN | GOT IN |
 | slow-discovery | GOT IN later | GOT IN later | stopped | GOT IN later | GOT IN later |
 | lookalike-name | GOT IN | refused | n/a | n/a | GOT IN |
@@ -58,6 +171,7 @@ was installed. "BLOCKED" is the price: a normal install that was turned down.
 | hijacked-build | GOT IN | stopped | stopped | stopped | stopped | GOT IN | GOT IN | stopped |
 | hijacked-new-dep | GOT IN | stopped | stopped | stopped | stopped | GOT IN | GOT IN | stopped |
 | hijacked-on-use | GOT IN later | stopped | GOT IN later | stopped | stopped | GOT IN later | GOT IN later | stopped |
+| hours-old | GOT IN later | stopped | GOT IN later | stopped | stopped | GOT IN later | GOT IN later | stopped |
 | slow-discovery | GOT IN later | GOT IN later | GOT IN later | GOT IN later | stopped | GOT IN later | GOT IN later | GOT IN later |
 | lookalike-name | GOT IN | refused | refused | refused | n/a | n/a | GOT IN | refused |
 | internal-name | stopped | stopped | stopped | stopped | stopped | stopped | GOT IN later | stopped |
@@ -65,26 +179,15 @@ was installed. "BLOCKED" is the price: a normal install that was turned down.
 | needs-build | works | works | BLOCKED | BLOCKED | works | works | works | works |
 | urgent-fix | works | BLOCKED | works | BLOCKED | n/a | works | works | BLOCKED |
 
-The last three rows are normal installs. `n/a` means the case says nothing about that setting: a
-package that is new to a project is not in its lockfile yet, and asking for a newer version means
-changing the lockfile.
+`n/a` appears where a case says nothing about a setting: a package that is new to a project is not in
+its lockfile yet, and asking for a newer version means changing the lockfile.
 
-What stands out:
-
-- **The 3-day delay does not cover `cargo install`.** The same setting that protects `cargo build`
-  has no effect there. This is [known and documented](https://github.com/rust-lang/cargo/pull/17335),
-  but easy to miss. `uv tool install` does respect uv's delay.
-- **A delay only helps if someone notices in time.** An attack that stays unnoticed for 10 days
-  walks past a 3-day delay.
-- **A lockfile holds until you update it.** Then the result is the same as without one.
-- **"Never build from source" stops install-time code, not code inside the package.**
-- **Every delay also delays urgent fixes.**
-
-### The settings
+<details>
+<summary><b>The settings: what each column runs</b></summary>
 
 | Name | What is run |
 |---|---|
-| cargo: default | cargo build, nothing configured, no lockfile yet ([docs](https://doc.rust-lang.org/cargo/)) |
+| cargo: default | cargo build, nothing configured, no lockfile yet ([docs](https://doc.rust-lang.org/cargo/commands/cargo-build.html)) |
 | cargo: cooldown | cargo build, ignoring versions younger than 3 days ([docs](https://github.com/rust-lang/cargo/pull/17335)) |
 | cargo: locked | cargo build --locked, with a lockfile from before the attack ([docs](https://doc.rust-lang.org/cargo/commands/cargo-build.html)) |
 | cargo: update | the same lockfile, then cargo update ([docs](https://doc.rust-lang.org/cargo/commands/cargo-update.html)) |
@@ -97,14 +200,41 @@ What stands out:
 | uv: update | the same lockfile, then uv sync --upgrade ([docs](https://docs.astral.sh/uv/concepts/projects/sync/)) |
 | uv: any-index | uv pip install, taking the highest version from any index ([docs](https://docs.astral.sh/uv/concepts/indexes/)) |
 | uv: tool-cooldown | uv tool install, with the same 3-day setting ([docs](https://docs.astral.sh/uv/concepts/resolution/)) |
+| npm: default | npm install, nothing configured ([docs](https://docs.npmjs.com/cli/using-npm/config)) |
+| npm: open | npm install, every protection switched off ([docs](https://docs.npmjs.com/cli/using-npm/config)) |
+| npm: no-scripts | npm install, never running install scripts ([docs](https://docs.npmjs.com/cli/using-npm/config)) |
+| npm: approved | npm install, install scripts of ict-demo-lib allowed by name ([docs](https://docs.npmjs.com/cli/commands/npm-approve-scripts)) |
+| npm: cooldown | npm install, ignoring versions younger than 3 days ([docs](https://docs.npmjs.com/cli/using-npm/config)) |
+| npm: locked | npm ci, with a lockfile from before the attack ([docs](https://docs.npmjs.com/cli/commands/npm-ci)) |
+| npm: update | the same lockfile, then npm update ([docs](https://docs.npmjs.com/cli/commands/npm-update)) |
+| npm: npx-cooldown | npx, with the same 3-day setting ([docs](https://docs.npmjs.com/cli/using-npm/config)) |
+| pnpm: default | pnpm install, nothing configured (waits 1 day where it can) ([docs](https://pnpm.io/settings/dependency-resolution)) |
+| pnpm: open | pnpm install, every protection switched off ([docs](https://pnpm.io/settings/build)) |
+| pnpm: approved | pnpm install, install scripts of ict-demo-lib allowed by name ([docs](https://pnpm.io/settings/build)) |
+| pnpm: cooldown | pnpm install, ignoring versions younger than 3 days ([docs](https://pnpm.io/settings/dependency-resolution)) |
+| pnpm: locked | pnpm install --frozen-lockfile, with a lockfile from before the attack ([docs](https://pnpm.io/settings/dependency-resolution)) |
+| pnpm: update | the same lockfile, then pnpm update ([docs](https://pnpm.io/settings/dependency-resolution)) |
+| pnpm: dlx-cooldown | pnpm dlx, with the same 3-day setting ([docs](https://pnpm.io/settings/dependency-resolution)) |
+| bun: default | bun install, nothing configured ([docs](https://bun.sh/docs/pm/cli/install)) |
+| bun: open | bun install, install scripts of both packages allowed ([docs](https://bun.sh/docs/pm/lifecycle)) |
+| bun: approved | bun install, install scripts of ict-demo-lib allowed by name ([docs](https://bun.sh/docs/pm/lifecycle)) |
+| bun: cooldown | bun install, ignoring versions younger than 3 days ([docs](https://bun.sh/docs/runtime/bunfig)) |
+| bun: wrong-unit | bun install, 10080 meant as 7 days in minutes, but Bun counts seconds ([docs](https://bun.sh/docs/runtime/bunfig)) |
+| bun: locked | bun install --frozen-lockfile, with a lockfile from before the attack ([docs](https://bun.sh/docs/pm/cli/install)) |
+| bun: update | the same lockfile, then bun update ([docs](https://bun.sh/docs/pm/cli/install)) |
+| bun: bunx-cooldown | bunx, with the same 3-day setting ([docs](https://bun.sh/docs/runtime/bunfig)) |
+| bun: bunx-project | bunx, with that setting in the project's bunfig.toml instead of ~/.bunfig.toml ([docs](https://github.com/oven-sh/bun/issues/51010)) |
+
+</details>
 
 ### The cases
 
 | Name | What happens | Seen in |
 |---|---|---|
-| hijacked-build | New version of a trusted package runs code while it is installed | Nx on npm, August 2025 (same shape, other registry) ([report](https://github.com/advisories/GHSA-cxm3-wv7p-598c)) |
+| hijacked-build | New version of a trusted package runs code while it is installed | Nx on npm, August 2025 ([report](https://github.com/advisories/GHSA-cxm3-wv7p-598c)) |
 | hijacked-new-dep | New version of a trusted package adds a brand-new dependency that runs code while it is installed | arrayref on crates.io, August 2026 ([report](https://blog.rust-lang.org/2026/08/20/supply-chain-attack-on-arrayref/)) and axios on npm, March 2026 ([report](https://github.com/axios/axios/issues/10636)) |
 | hijacked-on-use | New version of a trusted package runs code later, when it is used | LiteLLM 1.82.8 on PyPI, March 2026 (a .pth file, run on every Python start) ([report](https://github.com/BerriAI/litellm/issues/24518)) |
+| hours-old | As hijacked-on-use, but the bad version has been public for 6 hours | @nx/key on npm stayed up for about 12 hours, August 2025 (there: code during the install) ([report](https://github.com/advisories/GHSA-cxm3-wv7p-598c)) |
 | good-yanked | As hijacked-new-dep, and the attacker also marks the good version "do not use" (cargo only) | arrayref on crates.io, August 2026 ([report](https://blog.rust-lang.org/2026/08/20/supply-chain-attack-on-arrayref/)) |
 | slow-discovery | The bad version has been public for 10 days and nobody has noticed | faster_log on crates.io stayed up for four months in 2025 (there: a lookalike name) ([report](https://blog.rust-lang.org/2025/09/24/crates.io-malicious-crates-fasterlog-and-asyncprintln/)) |
 | lookalike-name | The user asks for a wrong name, and someone registered it an hour ago | proc-macro1 on crates.io, August 2026 ([report](https://blog.rust-lang.org/2026/08/20/supply-chain-attack-on-arrayref/)) |
@@ -122,7 +252,7 @@ attack code here creates one empty file in the test folder, and that is all it c
 ```mermaid
 flowchart LR
     A[Case: fake packages<br>with publish dates] --> B[Registry on 127.0.0.1]
-    S[Setting:<br>a config file] --> C[Real cargo or uv]
+    S[Setting:<br>a config file] --> C[Real package manager]
     B <--> C
     C --> D[Installed program]
     C -. marker file .-> J[Verdict]
@@ -137,7 +267,8 @@ A wrong "stopped" would be worse than no answer, so:
 - **Every attack must be able to win.** Each one also runs under a setting that does not stop it. If
   it fails even there, its whole row becomes `ERROR`.
 - **A failure is not a defence.** A refusal only counts if the package manager really asked for the
-  package and never downloaded the bad version. Anything unclear is an `ERROR`, with exit code 2.
+  package and never downloaded the bad version. "Defused" only counts if the bad version was
+  downloaded and really runs. Anything unclear is an `ERROR`, with exit code 2.
 - **Defences have a price.** Normal installs run next to the attacks. A setting that refuses
   everything does not look good here.
 
@@ -145,40 +276,53 @@ A wrong "stopped" would be worse than no answer, so:
 
 - Each install gets a new temporary folder with its own home and caches, removed afterwards.
   Environment variables you exported are not passed on.
-- cargo and uv are pointed at a proxy that refuses every web request to another machine. A
-  configuration that tries is reported as `ERROR`.
-- A `uv.toml` that sets a proxy, `target`, `prefix` or `system` is refused, because the test could
-  then reach beyond its own folder. Test a copy without those lines.
-- Your configuration file is handed to cargo or uv as it is. If it names helper programs, such as a
-  compiler wrapper, they run as usual.
+- The package managers are pointed at a proxy that refuses every web request to another machine. A
+  request that arrives there is reported as `ERROR`.
+- npm, pnpm and Bun always use the test registry, also if your file names another one.
+- Some lines let a test reach beyond its own folder, so a file that has them is refused. Test a copy
+  without them. For uv: a proxy, `target`, `prefix` or `system`. For npm: `prefix`, `global` or
+  `location`. For pnpm: a proxy, or a folder for the store, cache, state, modules, lockfile or global
+  packages. For Bun: `globalDir` or `globalBinDir`.
+- Otherwise your file is used as it is. If it names helper programs, such as a compiler wrapper, they
+  run as usual.
 
 ## Limits
 
 - **These shapes, these versions.** The results hold for the listed cases and the tool versions
   above. They say nothing about attacks with a new shape, and the cases are not weighted by how
   common they are.
-- **One package manager at a time.** npm, pnpm, pip and others are not covered yet.
-- **Not everything in your file can be tested.** With an internal registry, a vendored source or an
-  offline setting, the tool reports `ERROR` instead of a result.
+- **Not every package manager.** pip, Yarn, Poetry and others are not covered.
+- **Not everything in your file can be tested.** With an internal registry for cargo or uv, a vendored
+  source or an offline setting, the tool reports `ERROR` instead of a result.
 - **Only the file you name is tested.** Settings in environment variables, in a project's
-  `pyproject.toml` or in a second configuration file are not seen.
+  `package.json` or `pyproject.toml`, or in a second configuration file are not seen.
 - **It cannot tell you that you are safe,** only whether a setting does what you expect in these
   cases. Scanners, reviews and account security are different layers.
 
 ## No dependencies
 
 The tool uses only Rust's standard library. A supply-chain tool should not bring its own supply
-chain. The file formats it needs are small, and cargo and uv check them on every run: with a wrong
-checksum or archive, nothing would install.
+chain. The file formats it needs are small, and the package managers check them on every run: with a
+wrong checksum or archive, nothing would install.
+
+## Tests
+
+`cargo test` runs everything that needs only cargo and uv. The tests for the other tools are listed as
+ignored until you name the programs (node must be on your PATH):
+
+```bash
+ICT_NPM11=/path/npm ICT_NPM12=/path/npm ICT_PNPM=/path/pnpm ICT_BUN=/path/bun cargo test -- --include-ignored
+```
 
 ## How this was built
 
 Built with AI coding assistants, working under my direction: I set the goal and the scope and
 decide what ships. How the work is checked:
 
-- **Predictions first.** The expected tables were written down before the code existed, and the tests
-  compare every cell with the real tools. One cell differed at first. The case was wrong, not the
-  prediction, and was fixed.
+- **Predictions first.** The expected tables were written down before the first run, and the tests
+  compare every cell with the real tools. For npm, pnpm and Bun, 10 of 288 cells differed at first.
+  Three were mistakes in this tool and were fixed. Seven were mistakes in the predictions, and the
+  tools' own documentation or issue tracker explains each of them.
 - **Broken on purpose.** Safety checks were removed one at a time to see whether a test notices.
 - **Tables come from runs.** A test fails if the results above and a real run disagree.
 
