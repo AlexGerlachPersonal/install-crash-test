@@ -5,13 +5,14 @@
 //! never copied: every payload here writes one empty marker file and does nothing else.
 
 /// Every package manager this tool can test, in the order of the report.
-pub const ALL: &[Tool] = &[Tool::Cargo, Tool::Uv, Tool::Npm, Tool::Pnpm, Tool::Bun];
+pub const ALL: &[Tool] = &[Tool::Cargo, Tool::Uv, Tool::Pip, Tool::Npm, Tool::Pnpm, Tool::Bun];
 
 /// The package managers under test.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Tool {
     Cargo,
     Uv,
+    Pip,
     Npm,
     Pnpm,
     Bun,
@@ -22,6 +23,7 @@ impl Tool {
         match self {
             Tool::Cargo => "cargo",
             Tool::Uv => "uv",
+            Tool::Pip => "pip",
             Tool::Npm => "npm",
             Tool::Pnpm => "pnpm",
             Tool::Bun => "bun",
@@ -58,7 +60,7 @@ pub enum Form {
     NeedsBuild,
 }
 
-/// Which package index offers a release. Only uv cases use a second one.
+/// Which package index offers a release. Only one case, for uv and pip, uses a second one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Index {
     Public,
@@ -242,7 +244,7 @@ pub const CASES: &[Case] = &[
     Case {
         id: "internal-name",
         kind: Kind::Attack,
-        tools: &[Tool::Uv],
+        tools: &[Tool::Uv, Tool::Pip],
         title: "A public package copies the name of a company-internal one, with a higher version",
         seen_in: "torchtriton on PyPI, December 2022: https://pytorch.org/blog/compromised-nightly-dependency/",
         ask: LIB,

@@ -39,7 +39,7 @@ jobs:
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal \
             --target x86_64-unknown-linux-musl
-      - name: Fetch npm, pnpm, and Bun (pinned by SHA-256)
+      - name: Fetch pip, npm, pnpm, and Bun (pinned by SHA-256)
         run: scripts/get-tools.sh
       - name: Build
         run: scripts/build-release.sh

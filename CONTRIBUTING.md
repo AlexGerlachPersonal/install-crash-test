@@ -8,7 +8,7 @@ privately. See [SECURITY.md](SECURITY.md).
 
 ## Set up and run the checks
 
-You need Rust 1.100, [uv](https://docs.astral.sh/uv/) and Python 3.9 or newer.
+You need Rust 1.100, [uv](https://docs.astral.sh/uv/), and Python 3.10 or newer.
 
 ```bash
 cargo fmt --check
@@ -22,9 +22,9 @@ cargo clippy --all-targets
 cargo test
 ```
 
-The tests for npm, pnpm, and Bun are listed as ignored until the tools are there. On Linux (x86-64) a
+The tests for pip, npm, pnpm, and Bun are listed as ignored until the tools are there. On Linux (x86-64) a
 script fetches the exact versions, checks their SHA-256, and unpacks them into `target/tools`. It
-installs nothing, and downloads about 150 MB:
+installs nothing, and downloads about 155 MB:
 
 ```bash
 scripts/get-tools.sh

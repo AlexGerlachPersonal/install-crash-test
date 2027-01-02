@@ -13,19 +13,20 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::archive::sha256_hex;
 use crate::cases::{CASES, Case, Index, Kind, Lockfile, Payload, Tool};
-use crate::package::{MARKERS, NOT_BUILT, module};
+use crate::package::{MARKERS, NOT_BUILT, module, python_file};
 use crate::registry::{Log, Registry};
 use crate::settings::{Config, How, Place, Setting, settings};
 
 /// The setting under which an attack must get in, or its row proves nothing.
 ///
-/// cargo and uv protect nothing by default. npm, pnpm, and Bun do, so for them it is the setting
-/// with every protection switched off.
+/// cargo, uv, and pip protect nothing by default, except that uv does not mix indexes. npm, pnpm, and
+/// Bun do, so for them it is the setting with every protection switched off.
 fn control_id(case: &Case, tool: Tool) -> &'static str {
     if tool.is_js() {
         "open"
-    } else if case.releases.iter().any(|r| r.index == Index::Internal) {
+    } else if tool == Tool::Uv && case.releases.iter().any(|r| r.index == Index::Internal) {
         "any-index"
     } else {
         "default"
@@ -208,6 +209,9 @@ pub fn run(
         }
     }
 
+    if chosen.iter().any(|s| s.tool == Tool::Pip) {
+        check_pip_files(Path::new("/"))?;
+    }
     let scratch = Scratch::new(keep)?;
     let queue: Mutex<VecDeque<usize>> = Mutex::new((0..plan.len()).collect());
     let results: Mutex<Vec<Option<Cell>>> = Mutex::new(vec![None; plan.len()]);
@@ -252,6 +256,20 @@ pub fn apply_controls(cells: &mut [Cell]) {
             cell.outcome = Outcome::Error(why.clone());
         }
     }
+}
+
+/// pip adds these files to the one it is told to use. It can only ignore all of them or none.
+fn check_pip_files(root: &Path) -> Result<(), String> {
+    for name in ["etc/pip.conf", "Library/Application Support/pip/pip.conf"] {
+        let file = root.join(name);
+        if file.exists() {
+            return Err(format!(
+                "pip always reads {}, which would change the results",
+                file.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The temporary folder everything happens in. Removed at the end unless asked to keep it.
@@ -415,6 +433,8 @@ impl<'a> Bench<'a> {
             let ok = match self.setting.tool {
                 Tool::Cargo => self.tool(&["generate-lockfile"])?,
                 Tool::Uv => self.tool(&["lock"])?,
+                Tool::Pip if self.setting.how == How::PipHashes => self.write_hashes()?,
+                Tool::Pip => self.make_venv()? && self.pip(&["lock", "-r", "requirements.txt"])?,
                 Tool::Npm => self.tool(&["install", "--package-lock-only"])?,
                 Tool::Pnpm | Tool::Bun => self.tool(&["install", "--lockfile-only"])?,
             };
@@ -446,6 +466,14 @@ impl<'a> Bench<'a> {
             How::CargoInstall => {
                 self.tool(&["install", self.case.ask, "--version", &at_least, "--root", &bin_text])?
             }
+            How::PipInstall => self.make_venv()? && self.pip(&["install", &wanted])?,
+            How::PipHashes => self.make_venv()? && self.pip(&["install", "-r", "hashes.txt"])?,
+            How::PipLocked => self.pip(&["install", "-r", "pylock.toml"])?,
+            How::PipLock | How::PipUpdate => {
+                self.make_venv()?
+                    && self.pip(&["lock", "-r", "requirements.txt"])?
+                    && self.pip(&["install", "-r", "pylock.toml"])?
+            }
             How::UvPip => {
                 if !self.tool(&["venv", ".venv"])? {
                     return Err(format!("could not create an environment: {}", self.last_tail()));
@@ -474,7 +502,7 @@ impl<'a> Bench<'a> {
             (How::CargoInstall, _) => Some(vec![bin.join("bin").join(self.case.ask)]),
             (How::UvTool, _) => Some(vec![bin.join(self.case.ask)]),
             (_, Tool::Cargo) => Some(vec![project.join("target/debug/app")]),
-            (_, Tool::Uv) => Some(vec![project.join(".venv/bin").join(self.case.ask)]),
+            (_, Tool::Uv | Tool::Pip) => Some(vec![project.join(".venv/bin").join(self.case.ask)]),
             (_, Tool::Npm | Tool::Pnpm) => Some(vec!["node".into(), project.join("app.js")]),
             // Without the option, Bun fetches what the install left out.
             (_, Tool::Bun) => {
@@ -514,6 +542,38 @@ impl<'a> Bench<'a> {
         self.folder.join("project")
     }
 
+    /// An empty Python environment in the project. Made by Python itself, without a pip inside.
+    fn make_venv(&mut self) -> Result<bool, String> {
+        if self.project().join(".venv").exists() {
+            return Ok(true);
+        }
+        let mut command = self.command("python3".into());
+        command.args(["-m", "venv", "--without-pip", ".venv"]);
+        match self.finish(command)? {
+            (true, _) => Ok(true),
+            _ => Err(format!("could not create an environment: {}", self.last_tail())),
+        }
+    }
+
+    /// pip, working on the environment in the project.
+    fn pip(&mut self, args: &[&str]) -> Result<bool, String> {
+        self.tool(&[&["--python", ".venv/bin/python"], args].concat())
+    }
+
+    /// What pip-compile or a colleague would have left: exact versions with the hashes of that day.
+    fn write_hashes(&self) -> Result<bool, String> {
+        let old = self.case.releases.iter().filter(|r| !r.arrives_later);
+        let text: String = old
+            .map(|r| {
+                let hash = sha256_hex(&python_file(r).1);
+                format!("{}=={} --hash=sha256:{hash}\n", r.name, r.version)
+            })
+            .collect();
+        fs::write(self.project().join("hashes.txt"), text)
+            .map_err(|e| format!("cannot write hashes.txt: {e}"))?;
+        Ok(true)
+    }
+
     fn write_project(&self, at_least: &str) -> Result<(), String> {
         let ask = self.case.ask;
         let mut files_extra = Vec::new();
@@ -538,6 +598,7 @@ impl<'a> Bench<'a> {
                      dependencies = [\"{ask}>={at_least}\"]\n\n[tool.uv]\npackage = false\n"
                 ),
             )],
+            Tool::Pip => vec![("requirements.txt", format!("{ask}>={at_least}\n"))],
             Tool::Npm | Tool::Pnpm | Tool::Bun => {
                 let approved = self.setting.approved;
                 let list = |form: fn(&str) -> String| {
@@ -622,8 +683,8 @@ impl<'a> Bench<'a> {
                     "--no-update-notifier".into(),
                 ]);
             }
-            // Their files are already in place, and variables win over them.
-            (Tool::Pnpm | Tool::Bun, _) => {}
+            // Their files are in place or named by a variable, and variables win over them.
+            (Tool::Pip | Tool::Pnpm | Tool::Bun, _) => {}
         }
         command.args(args);
         let (ok, out) = self.finish(command)?;
@@ -637,6 +698,10 @@ impl<'a> Bench<'a> {
         let empty = home.join("empty-user");
         let user_npmrc = match (self.setting.tool, &self.config) {
             (Tool::Npm, Some(path)) => path,
+            _ => &empty,
+        };
+        let pip_conf = match (self.setting.tool, &self.config) {
+            (Tool::Pip, Some(path)) => path,
             _ => &empty,
         };
         let url = self.registry.url();
@@ -675,6 +740,15 @@ impl<'a> Bench<'a> {
             .env("UV_PYTHON_DOWNLOADS", "never")
             .env("UV_HTTP_RETRIES", "0")
             .env("UV_DEFAULT_INDEX", format!("{url}/simple"))
+            .env("XDG_CONFIG_DIRS", home.join("no-config"))
+            .env("PIP_CONFIG_FILE", pip_conf)
+            .env("PIP_INDEX_URL", format!("{url}/simple"))
+            .env("PIP_PROXY", url)
+            .env("PIP_CACHE_DIR", home.join("pip-cache"))
+            .env("PIP_LOG", home.join("pip.log"))
+            .env("PIP_RETRIES", "0")
+            .env("PIP_NO_INPUT", "1")
+            .env("PIP_DISABLE_PIP_VERSION_CHECK", "1")
             .env("NPM_CONFIG_USERCONFIG", user_npmrc)
             .env("NPM_CONFIG_GLOBALCONFIG", home.join("empty-global"))
             .env("PNPM_CONFIG_HOME", home.join("pnpm"))
@@ -687,6 +761,7 @@ impl<'a> Bench<'a> {
             .env("DO_NOT_TRACK", "1");
         if self.case.releases.iter().any(|r| r.index == Index::Internal) {
             command.env("UV_INDEX", format!("{url}/internal"));
+            command.env("PIP_EXTRA_INDEX_URL", format!("{url}/internal"));
         }
         command
     }
@@ -760,9 +835,14 @@ impl Programs {
             }
             Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
         };
+        if tool == Tool::Pip {
+            check_pip_files(Path::new("/"))?;
+        }
         let version = ask(&self.path(tool))?;
         Ok(match tool {
             Tool::Cargo | Tool::Uv => version,
+            // The rest of the line names the folder it is in, which is nobody's business.
+            Tool::Pip => version.split(" from ").next().unwrap_or_default().to_string(),
             Tool::Bun => format!("bun {version}"),
             Tool::Npm | Tool::Pnpm => {
                 format!("{} {version} (node {})", tool.name(), ask(Path::new("node"))?)
@@ -773,4 +853,33 @@ impl Programs {
 
 pub fn find_case(id: &str) -> Option<&'static Case> {
     CASES.iter().find(|c| c.id == id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Without its control run, a row would show results that nothing has proven.
+    #[test]
+    fn every_case_has_a_control_setting_that_exists() {
+        for case in CASES {
+            for &tool in case.tools {
+                let id = control_id(case, tool);
+                let exists = settings().iter().any(|s| s.tool == tool && s.id == id);
+                assert!(exists, "{} {}: {id}", tool.name(), case.id);
+            }
+        }
+    }
+
+    #[test]
+    fn a_pip_file_for_the_whole_system_stops_the_test() {
+        let root = std::env::temp_dir().join(format!("ict-etc-{}", std::process::id()));
+        fs::create_dir_all(root.join("etc")).unwrap();
+        let without = check_pip_files(&root);
+        fs::write(root.join("etc/pip.conf"), "").unwrap();
+        let with = check_pip_files(&root);
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(without, Ok(()));
+        assert!(with.unwrap_err().contains("etc/pip.conf, which would change the results"));
+    }
 }

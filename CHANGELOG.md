@@ -9,6 +9,15 @@ package manager, or a mistake in this tool.
 
 ## [Unreleased]
 
+### Added
+
+- pip: 7 settings, which makes 44 built-in settings in all, and `--pip-config` for your own `pip.conf`.
+  Results for pip 26.3.1. One test uses pip 24.0, which ignores the delay without a warning.
+
+### Changed
+
+- The download command in the README fails if there is nothing to download, instead of saving the error page.
+
 ## [0.1.0] - 2027-01-02
 
 The first release.

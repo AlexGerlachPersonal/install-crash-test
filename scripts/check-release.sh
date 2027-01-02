@@ -12,7 +12,7 @@ tar --extract --file "target/package/$name.tar.gz" --directory "$work"
 program="$work/$name/install-crash-test"
 
 # All at once, because each run has its own registry and folders.
-choices=(cargo uv "npm=$ICT_NPM11" "npm=$ICT_NPM12" "pnpm=$ICT_PNPM" "bun=$ICT_BUN")
+choices=(cargo uv "pip=$ICT_PIP" "npm=$ICT_NPM11" "npm=$ICT_NPM12" "pnpm=$ICT_PNPM" "bun=$ICT_BUN")
 runs=()
 for i in "${!choices[@]}"; do
     options=(--tool "${choices[$i]%%=*}" --format markdown --jobs 2)

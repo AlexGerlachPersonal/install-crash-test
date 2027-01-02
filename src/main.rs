@@ -14,13 +14,14 @@ Usage: install-crash-test [run] [options]
        install-crash-test list
 
 Options:
-  --tool NAME           Test only this tool: cargo, uv, npm, pnpm, or bun (repeatable).
+  --tool NAME           Test only this tool: cargo, uv, pip, npm, pnpm, or bun
+                        (repeatable).
                         Default: every one of them that is installed
   --program NAME=PATH   Use this copy of a tool instead of the one on PATH (repeatable)
   --case ID             Test only this case (repeatable)
   --setting ID          Test only this setting (repeatable)
   --cargo-config FILE   Test your own config file instead of the built-in settings.
-                        Also --uv-config, --npm-config (.npmrc), --pnpm-config
+                        Also --uv-config, --pip-config, --npm-config (.npmrc), --pnpm-config
                         (config.yaml or pnpm-workspace.yaml) and --bun-config
                         (.bunfig.toml for your home folder, bunfig.toml for a project)
   --require ID          Exit with 1 unless every tested setting handles this case (repeatable)
@@ -50,7 +51,8 @@ struct Options {
 }
 
 fn tool(name: &str) -> Result<Tool, String> {
-    Tool::from_name(name).ok_or(format!("no tool called {name}; use cargo, uv, npm, pnpm, or bun"))
+    Tool::from_name(name)
+        .ok_or(format!("no tool called {name}; use cargo, uv, pip, npm, pnpm, or bun"))
 }
 
 fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
@@ -84,8 +86,8 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> 
                 let full = full.ok_or(format!("--program {name}: there is no file {path}"))?;
                 options.programs.0.insert(tool(name)?, full);
             }
-            "--cargo-config" | "--uv-config" | "--npm-config" | "--pnpm-config"
-            | "--bun-config" => {
+            "--cargo-config" | "--uv-config" | "--pip-config" | "--npm-config"
+            | "--pnpm-config" | "--bun-config" => {
                 let tool = tool(flag.trim_start_matches("--").trim_end_matches("-config"))?;
                 let given = value()?;
                 let path = PathBuf::from(&given)

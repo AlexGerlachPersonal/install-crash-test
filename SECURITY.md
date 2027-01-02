@@ -21,7 +21,7 @@ This tool runs fake attacks on your machine, so it has to stay inside its own fo
 
 ### Found a hole in a package manager?
 
-If a test shows a way past a protection of cargo, uv, npm, pnpm, or Bun that is not public yet, please
+If a test shows a way past a protection of cargo, uv, pip, npm, pnpm, or Bun that is not public yet, please
 don't open an issue here. Report it privately to that project first. This repository only holds attack
 shapes that are already public.
 

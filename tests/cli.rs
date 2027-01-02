@@ -81,10 +81,18 @@ fn a_uv_file_that_reaches_beyond_the_test_folder_is_refused() {
     assert_eq!(harmless, [Some(0); 4]);
 }
 
-/// The files are checked before anything is run, so this needs none of the three tools.
+/// The files are checked before anything is run, so this needs none of the tools.
 #[test]
-fn javascript_files_that_reach_beyond_the_test_folder_are_refused() {
+fn files_that_reach_beyond_the_test_folder_are_refused() {
     for (tool, line) in [
+        ("pip", "target = /nowhere"),
+        ("pip", "prefix: /nowhere"),
+        ("pip", "ROOT=/nowhere"),
+        ("pip", "user = true"),
+        ("pip", "report = /nowhere/report.json"),
+        ("pip", "output = /nowhere/pylock.toml"),
+        ("pip", "requirements_from_script = app.py"),
+        ("pip", "editable = /nowhere"),
         ("npm", "prefix=/nowhere"),
         ("npm", "  global = true"),
         ("npm", "location=global"),
@@ -137,7 +145,7 @@ fn a_missing_tool_is_said_and_never_passed_over() {
     assert_eq!((none.status.code(), asked.status.code()), (Some(2), Some(2)));
     assert_eq!(only_uv.status.code(), Some(0), "{only_uv:?}");
     let message = String::from_utf8_lossy(&only_uv.stderr).into_owned();
-    for name in ["cargo", "npm", "pnpm", "bun"] {
+    for name in ["cargo", "pip", "npm", "pnpm", "bun"] {
         assert!(message.contains(&format!("Not tested: {name} ")), "{message}");
     }
 }
@@ -159,7 +167,7 @@ fn help_and_list_explain_everything() {
         let out = tool(&[flag]);
         assert_eq!(out.status.code(), Some(0));
         let text = String::from_utf8(out.stdout).unwrap();
-        for option in ["--tool", "--program", "--case", "--setting", "--require", "--bun-config"] {
+        for option in ["--tool", "--program", "--case", "--setting", "--require", "--pip-config"] {
             assert!(text.contains(option), "{option}");
         }
     }

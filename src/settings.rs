@@ -16,6 +16,15 @@ pub enum How {
     UvLocked,
     UvUpdate,
     UvTool,
+    PipInstall,
+    /// From a requirements file with exact versions and their hashes.
+    PipHashes,
+    /// From a `pylock.toml`.
+    PipLocked,
+    /// `pip lock`, then an install from the new `pylock.toml`.
+    PipLock,
+    /// The same, in a project that already has a `pylock.toml`.
+    PipUpdate,
     /// `install` in a project that lists the package. For npm, pnpm, and Bun.
     JsInstall,
     JsLocked,
@@ -26,11 +35,15 @@ pub enum How {
 
 impl How {
     pub fn is_locked(self) -> bool {
-        matches!(self, How::CargoLocked | How::UvLocked | How::JsLocked)
+        matches!(
+            self,
+            How::CargoLocked | How::UvLocked | How::PipHashes | How::PipLocked | How::JsLocked
+        )
     }
 
     pub fn needs_lockfile(self) -> bool {
-        self.is_locked() || matches!(self, How::CargoUpdate | How::UvUpdate | How::JsUpdate)
+        self.is_locked()
+            || matches!(self, How::CargoUpdate | How::UvUpdate | How::PipUpdate | How::JsUpdate)
     }
 }
 
@@ -68,6 +81,7 @@ pub struct Setting {
 
 const CARGO_COOLDOWN: &str = "[registry]\nglobal-min-publish-age = \"3 days\"\n";
 const UV_COOLDOWN: &str = "exclude-newer = \"3 days\"\n";
+const PIP_COOLDOWN: &str = "[global]\nuploaded-prior-to = P3D\n";
 const NPM_COOLDOWN: &str = "min-release-age=3\n";
 const PNPM_COOLDOWN: &str = "minimumReleaseAge: 4320\n";
 const BUN_COOLDOWN: &str = "[install]\nminimumReleaseAge = 259200\n";
@@ -80,6 +94,9 @@ const UV_INDEXES: &str = "https://docs.astral.sh/uv/concepts/indexes/";
 const UV_PIP: &str = "https://docs.astral.sh/uv/pip/packages/";
 const UV_SETTINGS: &str = "https://docs.astral.sh/uv/reference/settings/";
 const UV_SYNC: &str = "https://docs.astral.sh/uv/concepts/projects/sync/";
+const PIP_INSTALL: &str = "https://pip.pypa.io/en/stable/cli/pip_install/";
+const PIP_SECURE: &str = "https://pip.pypa.io/en/stable/topics/secure-installs/";
+const PIP_LOCK: &str = "https://pip.pypa.io/en/stable/cli/pip_lock/";
 const NPM_CONFIG: &str = "https://docs.npmjs.com/cli/using-npm/config";
 const NPM_SCRIPTS: &str = "https://docs.npmjs.com/cli/commands/npm-approve-scripts";
 const NPM_CI: &str = "https://docs.npmjs.com/cli/commands/npm-ci";
@@ -190,6 +207,57 @@ pub fn settings() -> Vec<Setting> {
         "uv tool install, with the same 3-day setting",
         UV_AGE,
         Text(UV_COOLDOWN),
+    );
+
+    let t = Tool::Pip;
+    add(t, How::PipInstall, "default", "pip install, nothing configured", PIP_INSTALL, None);
+    add(
+        t,
+        How::PipInstall,
+        "cooldown",
+        "pip install, ignoring files younger than 3 days",
+        PIP_INSTALL,
+        Text(PIP_COOLDOWN),
+    );
+    add(
+        t,
+        How::PipInstall,
+        "wheels-only",
+        "pip install, never building from source",
+        PIP_SECURE,
+        Text("[global]\nonly-binary = :all:\n"),
+    );
+    add(
+        t,
+        How::PipInstall,
+        "both",
+        "pip install, cooldown and wheels-only together",
+        PIP_SECURE,
+        Text("[global]\nuploaded-prior-to = P3D\nonly-binary = :all:\n"),
+    );
+    add(
+        t,
+        How::PipHashes,
+        "hashes",
+        "pip install -r requirements.txt, with versions and hashes from before the attack",
+        PIP_SECURE,
+        None,
+    );
+    add(
+        t,
+        How::PipLocked,
+        "locked",
+        "pip install -r pylock.toml, with a lockfile from before the attack",
+        PIP_LOCK,
+        None,
+    );
+    add(
+        t,
+        How::PipUpdate,
+        "update",
+        "pip lock again, then pip install from the new lockfile",
+        PIP_LOCK,
+        None,
     );
 
     let t = Tool::Npm;
@@ -361,6 +429,10 @@ pub fn own_settings(tool: Tool, file: &Path) -> Vec<Setting> {
             ("my-pip", "uv pip install, with your file", How::UvPip),
             ("my-tool", "uv tool install, with your file", How::UvTool),
         ],
+        Tool::Pip => [
+            ("my-install", "pip install, with your file", How::PipInstall),
+            ("my-lock", "pip lock, then an install from it, with your file", How::PipLock),
+        ],
         Tool::Npm => [
             ("my-install", "npm install, with your file", How::JsInstall),
             ("my-npx", "npx, with your file", How::JsRun),
@@ -394,11 +466,24 @@ pub fn own_settings(tool: Tool, file: &Path) -> Vec<Setting> {
 }
 
 /// Settings that would take the test off this machine or into a real folder of the user, and that
-/// cannot be overruled from outside the file. Written without dashes and in lower case.
+/// cannot be overruled from outside the file. Written without dashes and underscores, in lower case.
 fn unsafe_keys(tool: Tool) -> &'static [&'static str] {
     match tool {
         Tool::Cargo => &[],
         Tool::Uv => &["httpproxy", "httpsproxy", "noproxy", "target", "prefix", "system"],
+        // Other folders, a report or lockfile written elsewhere, and packages that nobody asked to test.
+        Tool::Pip => &[
+            "target",
+            "prefix",
+            "root",
+            "user",
+            "report",
+            "output",
+            "requirement",
+            "requirementsfromscript",
+            "editable",
+            "group",
+        ],
         Tool::Npm => &["prefix", "global", "location"],
         Tool::Pnpm => &[
             "proxy",
@@ -425,7 +510,7 @@ pub fn check_own_file(tool: Tool, file: &Path) -> Result<(), String> {
         fs::read_to_string(file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
     for (at, line) in text.lines().enumerate() {
         let found = keys(tool, line).into_iter().find(|key| {
-            let plain = key.replace('-', "").to_lowercase();
+            let plain = key.replace(['-', '_'], "").to_lowercase();
             unsafe_keys(tool).contains(&plain.as_str())
         });
         if let Some(key) = found {
@@ -446,6 +531,11 @@ fn keys(tool: Tool, line: &str) -> Vec<String> {
     let mut line = line.trim_start().to_string();
     if let Some(open) = line.chars().next().filter(|c| *c == '"' || *c == '\'') {
         line = line.replacen(open, "", 2);
+    }
+    if tool == Tool::Pip {
+        // `key = value` or `key: value`. Values have no quotes.
+        let key = line.split(['=', ':']).next().unwrap_or_default();
+        return vec![key.trim().to_string()];
     }
     if tool == Tool::Npm {
         // `key=value` or `key[]=value`; values have no quotes, comments start with ; or #.

@@ -1,5 +1,5 @@
 //! A package registry on 127.0.0.1 that speaks just enough of the protocols of crates.io,
-//! PyPI and npm, and the dead end for every request that tries to leave the machine.
+//! PyPI, and npm, and the dead end for every request that tries to leave the machine.
 //!
 //! Each case gets its own server, so the log of one case never mixes with another.
 

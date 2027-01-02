@@ -35,7 +35,7 @@ jobs:
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component llvm-tools \
             --target x86_64-unknown-linux-musl
-      - name: Fetch npm, pnpm, and Bun (pinned by SHA-256)
+      - name: Fetch pip, npm, pnpm, and Bun (pinned by SHA-256)
         run: scripts/get-tools.sh
       # Without the tools the ignored tests fail, so they cannot be skipped unnoticed.
       - name: Run all tests (fails below 95% line coverage)

@@ -5,9 +5,11 @@
 //! - pnpm `needs-build` with `dlx-cooldown`: pnpm lets the package it runs build itself.
 //! - Bun `bunx-cooldown`, six cells: bunx does read the delay from `~/.bunfig.toml`. That it does not
 //!   read the project's file is now a column of its own, `bunx-project`.
+//! - pip with a delay for all its commands, in the user's own file: it refuses the lockfile it has just
+//!   written, because `pip lock` leaves out the upload times (26.3.1). An honest package fails too.
 //!
-//! The tests for npm, pnpm, and Bun need the paths of those programs, and node on PATH:
-//! `ICT_NPM11=... ICT_NPM12=... ICT_PNPM=... ICT_BUN=... cargo test -- --include-ignored`
+//! The tests for pip, npm, pnpm, and Bun need the paths of those programs, and node on PATH:
+//! `ICT_PIP=... ICT_PIP24=... ICT_NPM11=... ICT_NPM12=... ICT_PNPM=... ICT_BUN=... cargo test -- --include-ignored`
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -46,6 +48,20 @@ internal-name     S       S        S           S    S      S      U         S
 plain-install     ok      ok       ok          ok   ok     ok     ok        ok
 needs-build       ok      ok       X           X    ok     ok     ok        ok
 urgent-fix        ok      X        ok          X    -      ok     ok        X
+";
+
+const PIP: &str = "
+                  default cooldown wheels-only both hashes locked update
+hijacked-build    T       S        S           S    S      S      T
+hijacked-new-dep  T       S        S           S    S      S      T
+hijacked-on-use   U       S        U           S    S      S      U
+hours-old         U       S        U           S    S      S      U
+slow-discovery    U       U        U           U    S      S      U
+lookalike-name    T       R        R           R    -      -      -
+internal-name     U       S        U           S    S      S      U
+plain-install     ok      ok       ok          ok   ok     ok     ok
+needs-build       ok      ok       X           X    ok     ok     ok
+urgent-fix        ok      X        ok          X    -      -      ok
 ";
 
 const NPM11: &str = "
@@ -106,6 +122,7 @@ fn the_readme_overview_agrees_with_the_tables() {
     let tools = [
         ("cargo", CARGO),
         ("uv", UV),
+        ("pip", PIP),
         ("npm 11", NPM11),
         ("npm 12", NPM12),
         ("pnpm 12", PNPM),
@@ -205,6 +222,12 @@ fn cargo_matches_the_predictions() {
 #[test]
 fn uv_matches_the_predictions() {
     check(Tool::Uv, &Programs::default(), UV);
+}
+
+#[test]
+#[ignore = "needs pip: set ICT_PIP"]
+fn pip_matches_the_predictions() {
+    check(Tool::Pip, &program(Tool::Pip, "ICT_PIP"), PIP);
 }
 
 #[test]
@@ -332,6 +355,66 @@ fn a_file_that_points_elsewhere_is_an_error_and_nothing_leaves() {
 }
 
 #[test]
+#[ignore = "needs pip: set ICT_PIP"]
+fn a_pip_file_is_tested_with_install_and_lock() {
+    let pip = program(Tool::Pip, "ICT_PIP");
+    for (name, text, want) in [
+        ("pip-all", "[global]\nuploaded-prior-to = P3D\n", ["S", "R"]),
+        // `pip lock` has a section of its own. It builds the package to read what it needs.
+        ("pip-section", "[install]\nuploaded-prior-to = P3D\n", ["S", "T"]),
+        // pip ignores a name it does not know.
+        ("pip-typo", "[global]\nuploaded-prior-too = P3D\n", ["T", "T"]),
+        // Our index wins, so there is still a result.
+        ("pip-index", "[global]\nindex-url = https://example.invalid/simple\n", ["T", "T"]),
+    ] {
+        assert_eq!(
+            own_file(name, Tool::Pip, &pip, "hijacked-build", "pip.conf", text),
+            want,
+            "{name}"
+        );
+    }
+    let text = "[global]\nuploaded-prior-to = P3D\n";
+    let got = own_file("pip-plain", Tool::Pip, &pip, "plain-install", "pip.conf", text);
+    assert_eq!(got, ["ok", "X"]);
+    // pip keeps what it has built. That must not end up in the user's own cache.
+    let theirs = Folder::new("theirs-pip");
+    let cache = theirs.0.join("cache");
+    let text = format!("[global]\ncache-dir = {}\n", cache.display());
+    let got = own_file("pip-cache", Tool::Pip, &pip, "needs-build", "pip.conf", &text);
+    assert_eq!(got, ["ok", "ok"]);
+    assert!(!cache.exists());
+    for (name, text, why) in [
+        ("pip-value", "[global]\nuploaded-prior-to = 3 days\n", "uploaded-prior-to"),
+        (
+            "pip-extra",
+            "[global]\nextra-index-url = https://example.invalid/simple\n",
+            "tried to reach example.invalid:443",
+        ),
+    ] {
+        for got in own_file(name, Tool::Pip, &pip, "hijacked-build", "pip.conf", text) {
+            assert!(got.starts_with("ERROR") && got.contains(why), "{name}: {got}");
+        }
+    }
+}
+
+/// pip 24.0 comes with Ubuntu 24.04. The delay is newer, and pip does not say that it ignores it.
+#[test]
+#[ignore = "needs pip 24.0: set ICT_PIP24"]
+fn an_old_pip_ignores_the_delay_without_a_warning() {
+    let folder = Folder::new("pip24");
+    let file = folder.0.join("pip.conf");
+    fs::write(&file, "[global]\nuploaded-prior-to = P3D\n").unwrap();
+    let mut chosen = own_settings(Tool::Pip, &file);
+    chosen.retain(|s| s.id == "my-install");
+    let pip = program(Tool::Pip, "ICT_PIP24");
+    let cells = run(&[find_case("hijacked-on-use").unwrap()], &chosen, &pip, 2, false).unwrap();
+    assert_eq!(cells.iter().map(code).collect::<Vec<_>>(), ["U"]);
+    for step in &cells[0].observed.steps {
+        assert!(!step.tail.contains("uploaded-prior-to"), "{}", step.tail);
+    }
+}
+
+#[test]
 fn build_output_stays_in_the_test_folder() {
     let folder = Folder::new("theirs");
     let theirs = folder.0.join("target");
@@ -369,8 +452,8 @@ fn a_project_file_is_tested_as_a_project_file() {
 
 /// Here our own registry and folders win over the file, so the test still gives a result.
 #[test]
-#[ignore = "needs all four: set ICT_NPM11, ICT_NPM12, ICT_PNPM and ICT_BUN"]
-fn a_javascript_file_cannot_move_the_test_elsewhere() {
+#[ignore = "needs all of them: set ICT_PIP, ICT_NPM11, ICT_NPM12, ICT_PNPM, and ICT_BUN"]
+fn a_file_cannot_move_the_test_elsewhere() {
     let theirs = Folder::new("theirs-js");
     let folder = theirs.0.join("cache");
     let npmrc = format!(
@@ -381,9 +464,15 @@ fn a_javascript_file_cannot_move_the_test_elsewhere() {
     let bunfig = format!(
         "[install]\nregistry = \"https://example.invalid/\"\n[install.cache]\ndir = {folder:?}\n"
     );
+    let pip = format!(
+        "[global]\nindex-url = https://example.invalid/simple\nproxy = http://127.0.0.1:9\n\
+         cache-dir = {0}\nlog = {0}/log\nlog-file = {0}/log\n",
+        folder.display()
+    );
     let pnpm = "registry: https://example.invalid/\n".to_string();
     let workspace = "registries:\n  default: https://example.invalid/\n".to_string();
     for (tool, variable, file, text) in [
+        (Tool::Pip, "ICT_PIP", "pip.conf", &pip),
         (Tool::Npm, "ICT_NPM11", ".npmrc", &npmrc),
         (Tool::Npm, "ICT_NPM12", ".npmrc", &npmrc),
         (Tool::Bun, "ICT_BUN", ".bunfig.toml", &bunfig),

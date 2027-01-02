@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 
 cargo build --quiet --locked
 seen=0
-for choice in cargo uv "npm=$ICT_NPM11" "npm=$ICT_NPM12" "pnpm=$ICT_PNPM" "bun=$ICT_BUN"; do
+for choice in cargo uv "pip=$ICT_PIP" "npm=$ICT_NPM11" "npm=$ICT_NPM12" "pnpm=$ICT_PNPM" "bun=$ICT_BUN"; do
     tool=${choice%%=*}
     options=(--tool "$tool" --case plain-install --setting default --format markdown)
     if [[ "$choice" == *=* ]]; then

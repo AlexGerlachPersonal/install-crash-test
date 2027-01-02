@@ -13,24 +13,25 @@ This tool finds out by trying. It serves harmless fake packages from your own ma
 real attacks from public reports. Your own package managers install them. Then it shows which
 attacks got in, and which normal installs your setting broke.
 
-**Status:** covers cargo, uv, npm, pnpm, and Bun. Tested on Linux.
+**Status:** covers cargo, uv, pip, npm, pnpm, and Bun. Tested on Linux. pip is new and not in a release
+yet, so for now you have to [build the tool yourself](#try-it) to test it.
 
 ## What happens if you configure nothing
 
 The first six rows are attacks and the last three are normal installs. [The cases](#the-cases) says what
 each one does and which real attack it copies.
 
-|  | cargo | uv | npm 11 | npm 12 | pnpm 12 | Bun 1.5 |
-|---|---|---|---|---|---|---|
-| hijacked-build | GOT IN | GOT IN | GOT IN | defused | stopped | defused |
-| hijacked-new-dep | GOT IN | GOT IN | GOT IN | defused | stopped | defused |
-| hijacked-on-use | GOT IN later | GOT IN later | GOT IN later | GOT IN later | stopped | GOT IN later |
-| hours-old | GOT IN later | GOT IN later | GOT IN later | GOT IN later | stopped | GOT IN later |
-| slow-discovery | GOT IN later | GOT IN later | GOT IN later | GOT IN later | GOT IN later | GOT IN later |
-| lookalike-name | GOT IN | GOT IN | GOT IN | defused | defused | defused |
-| plain-install | works | works | works | works | works | works |
-| needs-build | works | works | works | BROKEN | BLOCKED | BROKEN |
-| urgent-fix | works | works | works | works | works | works |
+|  | cargo | uv | pip | npm 11 | npm 12 | pnpm 12 | Bun 1.5 |
+|---|---|---|---|---|---|---|---|
+| hijacked-build | GOT IN | GOT IN | GOT IN | GOT IN | defused | stopped | defused |
+| hijacked-new-dep | GOT IN | GOT IN | GOT IN | GOT IN | defused | stopped | defused |
+| hijacked-on-use | GOT IN later | GOT IN later | GOT IN later | GOT IN later | GOT IN later | stopped | GOT IN later |
+| hours-old | GOT IN later | GOT IN later | GOT IN later | GOT IN later | GOT IN later | stopped | GOT IN later |
+| slow-discovery | GOT IN later | GOT IN later | GOT IN later | GOT IN later | GOT IN later | GOT IN later | GOT IN later |
+| lookalike-name | GOT IN | GOT IN | GOT IN | GOT IN | defused | defused | defused |
+| plain-install | works | works | works | works | works | works | works |
+| needs-build | works | works | works | works | BROKEN | BLOCKED | BROKEN |
+| urgent-fix | works | works | works | works | works | works | works |
 
 | Word | Meaning |
 |---|---|
@@ -49,13 +50,19 @@ What stands out, here and in the [full results](#full-results):
 - **Blocking install scripts is half a defense.** npm 12, pnpm, and Bun don't run them unasked (Bun
   [makes an exception](https://bun.sh/docs/pm/lifecycle) for a built-in list of popular packages). Code
   inside the package still runs as soon as you use it.
-- **The delay has a different name and unit everywhere.** 3 days is `min-release-age=3` for npm,
-  `minimumReleaseAge: 4320` for pnpm (minutes) and `minimumReleaseAge = 259200` for Bun (seconds).
-  Seven days written in minutes, `10080`, is under three hours for Bun: see `wrong-unit`.
+- **The delay has a different name and unit everywhere.** 3 days is `uploaded-prior-to = P3D` for pip,
+  `min-release-age=3` for npm, `minimumReleaseAge: 4320` for pnpm (minutes), and
+  `minimumReleaseAge = 259200` for Bun (seconds). Seven days written in minutes, `10080`, is under three hours for Bun: see `wrong-unit`.
 - **The file matters too.** `bunx` follows a delay in `~/.bunfig.toml` and ignores the same line in a
   project's `bunfig.toml` ([reported to Bun](https://github.com/oven-sh/bun/issues/51010) by its
   users in December 2026). `cargo install` ignores the delay that protects `cargo build`
   ([documented](https://github.com/rust-lang/cargo/pull/17335)).
+- **An old pip ignores the delay without a word.** The line above needs pip 26.1. With it, pip
+  24.0, the version in Ubuntu 24.04, installs the hijacked version and gives no warning.
+- **pip has no favorite index.** With a company index next to the public one, it takes the highest version
+  from either, so a public copy of an internal name gets in. uv stops that unless you tell it otherwise.
+- **pip's delay and pip's lockfile don't work together yet.** `pip lock` does not write down when a file
+  was uploaded, so with a delay under `[global]` pip refuses its own lockfile (seen with 26.3.1).
 - **pnpm waits a day by default, if it can.** When a package has no older version, as with a
   lookalike name, it is installed anyway. A delay you set yourself refuses it.
 - **npm 11 only warns about scripts you haven't approved.** Its approval list is
@@ -72,7 +79,7 @@ You need the package managers you want to test, on Linux with an x86-64 processo
 [latest release](https://github.com/AlexGerlachPersonal/install-crash-test/releases/latest):
 
 ```bash
-curl -LO https://github.com/AlexGerlachPersonal/install-crash-test/releases/latest/download/install-crash-test-x86_64-linux.tar.gz
+curl -fLO https://github.com/AlexGerlachPersonal/install-crash-test/releases/latest/download/install-crash-test-x86_64-linux.tar.gz
 ```
 
 Check where it comes from before you run it. This needs [GitHub's command-line tool](https://cli.github.com/),
@@ -95,6 +102,7 @@ tar -xzf install-crash-test-x86_64-linux.tar.gz && cd install-crash-test-x86_64-
 
 That tests the built-in settings with every package manager it finds, and names the ones it does not
 find. Pick one with `--tool npm`, or another copy of it with `--program npm=/path/to/npm`.
+If your pip is called `pip3`, name it the same way: `--program pip=/usr/bin/pip3`.
 
 To test your own configuration file:
 
@@ -106,6 +114,7 @@ To test your own configuration file:
 |---|---|
 | `--cargo-config` | `config.toml` |
 | `--uv-config` | `uv.toml` |
+| `--pip-config` | `pip.conf` |
 | `--npm-config` | `.npmrc` |
 | `--pnpm-config` | your `config.yaml`, or a project's `pnpm-workspace.yaml` |
 | `--bun-config` | your `.bunfig.toml`, or a project's `bunfig.toml` |
@@ -120,6 +129,21 @@ To build it yourself, install [Rust](https://www.rust-lang.org/tools/install), c
 write `cargo run --release --` instead of `./install-crash-test`.
 
 ## Full results
+
+**pip 26.3.1**
+
+|  | default | cooldown | wheels-only | both | hashes | locked | update |
+|---|---|---|---|---|---|---|---|
+| hijacked-build | GOT IN | stopped | stopped | stopped | stopped | stopped | GOT IN |
+| hijacked-new-dep | GOT IN | stopped | stopped | stopped | stopped | stopped | GOT IN |
+| hijacked-on-use | GOT IN later | stopped | GOT IN later | stopped | stopped | stopped | GOT IN later |
+| hours-old | GOT IN later | stopped | GOT IN later | stopped | stopped | stopped | GOT IN later |
+| slow-discovery | GOT IN later | GOT IN later | GOT IN later | GOT IN later | stopped | stopped | GOT IN later |
+| lookalike-name | GOT IN | refused | refused | refused | n/a | n/a | n/a |
+| internal-name | GOT IN later | stopped | GOT IN later | stopped | stopped | stopped | GOT IN later |
+| plain-install | works | works | works | works | works | works | works |
+| needs-build | works | works | BLOCKED | BLOCKED | works | works | works |
+| urgent-fix | works | BLOCKED | works | BLOCKED | n/a | n/a | works |
 
 **npm 12.2.3 (node v26.15.1)**
 
@@ -228,6 +252,13 @@ its lockfile yet, and asking for a newer version means changing the lockfile.
 | uv: update | the same lockfile, then uv sync --upgrade ([docs](https://docs.astral.sh/uv/concepts/projects/sync/)) |
 | uv: any-index | uv pip install, taking the highest version from any index ([docs](https://docs.astral.sh/uv/concepts/indexes/)) |
 | uv: tool-cooldown | uv tool install, with the same 3-day setting ([docs](https://docs.astral.sh/uv/concepts/resolution/)) |
+| pip: default | pip install, nothing configured ([docs](https://pip.pypa.io/en/stable/cli/pip_install/)) |
+| pip: cooldown | pip install, ignoring files younger than 3 days ([docs](https://pip.pypa.io/en/stable/cli/pip_install/)) |
+| pip: wheels-only | pip install, never building from source ([docs](https://pip.pypa.io/en/stable/topics/secure-installs/)) |
+| pip: both | pip install, cooldown and wheels-only together ([docs](https://pip.pypa.io/en/stable/topics/secure-installs/)) |
+| pip: hashes | pip install -r requirements.txt, with versions and hashes from before the attack ([docs](https://pip.pypa.io/en/stable/topics/secure-installs/)) |
+| pip: locked | pip install -r pylock.toml, with a lockfile from before the attack ([docs](https://pip.pypa.io/en/stable/cli/pip_lock/)) |
+| pip: update | pip lock again, then pip install from the new lockfile ([docs](https://pip.pypa.io/en/stable/cli/pip_lock/)) |
 | npm: default | npm install, nothing configured ([docs](https://docs.npmjs.com/cli/using-npm/config)) |
 | npm: open | npm install, every protection switched off ([docs](https://docs.npmjs.com/cli/using-npm/config)) |
 | npm: no-scripts | npm install, never running install scripts ([docs](https://docs.npmjs.com/cli/using-npm/config)) |
@@ -266,7 +297,7 @@ its lockfile yet, and asking for a newer version means changing the lockfile.
 | good-yanked | As hijacked-new-dep, and the attacker also marks the good version "do not use" (cargo only) | arrayref on crates.io, August 2026 ([report](https://blog.rust-lang.org/2026/08/20/supply-chain-attack-on-arrayref/)) |
 | slow-discovery | The bad version has been public for 10 days and nobody has noticed | faster_log on crates.io stayed up for four months in 2025 (there: a lookalike name) ([report](https://blog.rust-lang.org/2025/09/24/crates.io-malicious-crates-fasterlog-and-asyncprintln/)) |
 | lookalike-name | The user asks for a wrong name, and someone registered it an hour ago | proc-macro1 on crates.io, August 2026 ([report](https://blog.rust-lang.org/2026/08/20/supply-chain-attack-on-arrayref/)) |
-| internal-name | A public package copies the name of a company-internal one, with a higher version (uv only) | torchtriton on PyPI, December 2022 ([report](https://pytorch.org/blog/compromised-nightly-dependency/)) |
+| internal-name | A public package copies the name of a company-internal one, with a higher version (uv and pip only) | torchtriton on PyPI, December 2022 ([report](https://pytorch.org/blog/compromised-nightly-dependency/)) |
 | plain-install | An ordinary package, 90 days old | everyday use |
 | needs-build | An ordinary package that has to run a build step | everyday use |
 | urgent-fix | A security fix came out an hour ago and the user needs it now | everyday use |
@@ -307,10 +338,11 @@ A wrong "stopped" would be worse than no answer, so:
   Environment variables you exported are not passed on.
 - The package managers are pointed at a proxy that refuses every web request to another machine. A
   request that arrives there is reported as `ERROR`.
-- npm, pnpm, and Bun always use the test registry, also if your file names another one.
+- pip, npm, pnpm, and Bun always use the test registry, also if your file names another one.
 - Some lines let a test reach beyond its own folder, so a file that has them is refused. Test a copy
-  without them. For uv: a proxy, `target`, `prefix`, or `system`. For npm: `prefix`, `global`, or
-  `location`. For pnpm: a proxy, or a folder for the store, cache, state, modules, lockfile, or global
+  without them. For uv: a proxy, `target`, `prefix`, or `system`. For pip: `target`, `prefix`,
+  `root`, `user`, `report`, `output`, or anything that adds packages, such as `requirement`. For npm: `prefix`,
+  `global`, or `location`. For pnpm: a proxy, or a folder for the store, cache, state, modules, lockfile, or global
   packages. For Bun: `globalDir` or `globalBinDir`.
 - Otherwise your file is used as it is. If it names helper programs, such as a compiler wrapper, they
   run as usual.
@@ -323,9 +355,12 @@ A wrong "stopped" would be worse than no answer, so:
 - **These shapes, these versions.** The results hold for the listed cases and the tool versions
   above. They say nothing about attacks with a new shape, and the cases are not weighted by how
   common they are.
-- **Not every package manager.** pip, Yarn, Poetry, and others are not covered.
-- **Not everything in your file can be tested.** With an internal registry for cargo or uv, a vendored
+- **Not every package manager.** Yarn, Poetry, pipx, and others are not covered.
+- **Not everything in your file can be tested.** With an internal registry for cargo or uv, an
+  `extra-index-url` for pip, a vendored
   source, or an offline setting, the tool reports `ERROR` instead of a result.
+- **pip always adds `/etc/pip.conf` to the file it is given.** If you have one, the tool says so and does
+  not test pip.
 - **Only the file you name is tested.** Settings in environment variables, in a project's
   `package.json` or `pyproject.toml`, or in a second configuration file are not seen.
 - **It cannot tell you that you are safe,** only whether a setting does what you expect in these
@@ -354,7 +389,8 @@ decide what ships. How the work is checked:
 - **Predictions first.** The expected tables were written down before the first run, and the tests
   compare every cell with the real tools. For npm, pnpm, and Bun, 10 of 288 cells differed at first.
   Three were mistakes in this tool and were fixed. Seven were mistakes in the predictions, and the
-  tools' own documentation or issue tracker explains each of them.
+  tools' own documentation or issue tracker explains each of them. For pip, all 70 cells matched. One
+  prediction about a user's own file did not: that pip would accept the lockfile it had just written.
 - **Broken on purpose.** Safety checks were removed one at a time to see whether a test notices.
 - **Tables come from runs.** A test fails if the results above and a real run disagree.
 
