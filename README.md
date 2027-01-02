@@ -359,8 +359,8 @@ A wrong "stopped" would be worse than no answer, so:
 - **Not everything in your file can be tested.** With an internal registry for cargo or uv, an
   `extra-index-url` for pip, a vendored
   source, or an offline setting, the tool reports `ERROR` instead of a result.
-- **pip always adds `/etc/pip.conf` to the file it is given.** If you have one, the tool says so and does
-  not test pip.
+- **pip always adds `/etc/pip.conf` to the file it is given.** If yours sets anything but
+  `break-system-packages`, as on GitHub's runners, the tool says so and does not test pip.
 - **Only the file you name is tested.** Settings in environment variables, in a project's
   `package.json` or `pyproject.toml`, or in a second configuration file are not seen.
 - **It cannot tell you that you are safe,** only whether a setting does what you expect in these

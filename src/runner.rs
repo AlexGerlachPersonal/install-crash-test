@@ -259,14 +259,28 @@ pub fn apply_controls(cells: &mut [Cell]) {
 }
 
 /// pip adds these files to the one it is told to use. It can only ignore all of them or none.
+///
+/// One setting is fine: `break-system-packages`, which GitHub's own runners have. It is about the
+/// Python of the system, and every test here has an environment of its own.
 fn check_pip_files(root: &Path) -> Result<(), String> {
     for name in ["etc/pip.conf", "Library/Application Support/pip/pip.conf"] {
         let file = root.join(name);
-        if file.exists() {
-            return Err(format!(
-                "pip always reads {}, which would change the results",
-                file.display()
-            ));
+        let text = match fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("pip always reads {}: {e}", file.display())),
+        };
+        for (at, line) in text.lines().enumerate() {
+            let line = line.trim();
+            let key = line.split(['=', ':']).next().unwrap_or_default().trim();
+            let harmless = key.replace('_', "-").eq_ignore_ascii_case("break-system-packages");
+            if !(line.is_empty() || line.starts_with(['#', ';', '[']) || harmless) {
+                return Err(format!(
+                    "pip always reads {}, and line {} (`{key}`) could change the results",
+                    file.display(),
+                    at + 1
+                ));
+            }
         }
     }
     Ok(())
@@ -875,11 +889,29 @@ mod tests {
     fn a_pip_file_for_the_whole_system_stops_the_test() {
         let root = std::env::temp_dir().join(format!("ict-etc-{}", std::process::id()));
         fs::create_dir_all(root.join("etc")).unwrap();
+        let file = root.join("etc/pip.conf");
         let without = check_pip_files(&root);
-        fs::write(root.join("etc/pip.conf"), "").unwrap();
-        let with = check_pip_files(&root);
+        let with = |text: &[u8]| {
+            fs::write(&file, text).unwrap();
+            check_pip_files(&root)
+        };
+        // The first is the file on GitHub's runners, word for word.
+        let fine = [
+            with(b"[global]\nbreak-system-packages = true\n"),
+            with(b"# note\n; note\n\n[install]\nBreak_System_Packages: true\n"),
+            with(b""),
+        ];
+        let refused = [
+            with(b"[global]\nbreak-system-packages = true\nuploaded-prior-to = P3D\n"),
+            with(b"[global]\nbreak-system-packages-too = true\n"),
+            with(b"[global]\nbreak-system-packages =\n    true\n"),
+            with(b"\xff"),
+        ];
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(without, Ok(()));
-        assert!(with.unwrap_err().contains("etc/pip.conf, which would change the results"));
+        assert_eq!(fine, [Ok(()), Ok(()), Ok(())]);
+        assert!(refused.iter().all(Result::is_err), "{refused:?}");
+        let why = refused[0].clone().unwrap_err();
+        assert!(why.contains("etc/pip.conf, and line 3 (`uploaded-prior-to`)"), "{why}");
     }
 }
