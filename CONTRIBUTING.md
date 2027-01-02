@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for looking. Wrong results, new attack shapes and small fixes are all welcome. This is a
+Thank you for looking. Wrong results, new attack shapes, and small fixes are all welcome. This is a
 one-person project, so for anything bigger than a small fix, please open an issue first.
 
 **Found a new way past a package manager's protection?** Not here, please: it goes to that project,
@@ -22,8 +22,8 @@ cargo clippy --all-targets
 cargo test
 ```
 
-The tests for npm, pnpm and Bun are listed as ignored until the tools are there. On Linux (x86-64) a
-script fetches the exact versions, checks their SHA-256 and unpacks them into `target/tools`. It
+The tests for npm, pnpm, and Bun are listed as ignored until the tools are there. On Linux (x86-64) a
+script fetches the exact versions, checks their SHA-256, and unpacks them into `target/tools`. It
 installs nothing, and downloads about 150 MB:
 
 ```bash
@@ -60,6 +60,20 @@ Then update the tables in the README. A failing test prints the table it expects
 The versions are pinned in `scripts/get-tools.sh` and in `.github/workflows/ci.yml`. Use a version that
 has been out for at least 7 days. If a result changes, the
 [changelog](CHANGELOG.md) says which and why.
+
+## Making a release
+
+For the maintainer. Set the version in `Cargo.toml`, `Cargo.lock`, and the changelog, and merge that. Then
+push a signed tag for that commit, such as `v0.1.0`. [release.yml](.github/workflows/release.yml) builds the
+program, compares its results with the README, signs it, and drafts a release. Write the notes, test the
+file, and publish the draft.
+
+CI builds and tests the same file on every pull request, so the tag should bring no surprises. To do that
+yourself (needs `rustup target add x86_64-unknown-linux-musl`):
+
+```bash
+scripts/build-release.sh && . target/tools/env.sh && scripts/check-release.sh
+```
 
 ## No dependencies
 

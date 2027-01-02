@@ -14,7 +14,7 @@ Usage: install-crash-test [run] [options]
        install-crash-test list
 
 Options:
-  --tool NAME           Test only this tool: cargo, uv, npm, pnpm or bun (repeatable).
+  --tool NAME           Test only this tool: cargo, uv, npm, pnpm, or bun (repeatable).
                         Default: every one of them that is installed
   --program NAME=PATH   Use this copy of a tool instead of the one on PATH (repeatable)
   --case ID             Test only this case (repeatable)
@@ -29,6 +29,7 @@ Options:
   --jobs N              Installs at the same time (default: up to 4)
   --keep                Keep the temporary folder
   -h, --help            Show this help
+  -V, --version         Show the version
 
 Exit codes: 0 the test ran, 1 a --require was not met, 2 the test itself failed.
 ";
@@ -49,7 +50,7 @@ struct Options {
 }
 
 fn tool(name: &str) -> Result<Tool, String> {
-    Tool::from_name(name).ok_or(format!("no tool called {name}; use cargo, uv, npm, pnpm or bun"))
+    Tool::from_name(name).ok_or(format!("no tool called {name}; use cargo, uv, npm, pnpm, or bun"))
 }
 
 fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
@@ -155,6 +156,10 @@ fn choose(options: &Options) -> Result<Vec<Setting>, String> {
 }
 
 fn main_or_error() -> Result<ExitCode, String> {
+    if std::env::args().skip(1).any(|a| a == "-V" || a == "--version") {
+        println!("install-crash-test {}", env!("CARGO_PKG_VERSION"));
+        return Ok(ExitCode::SUCCESS);
+    }
     let Some(options) = parse(std::env::args().skip(1))? else {
         print!("{HELP}");
         return Ok(ExitCode::SUCCESS);

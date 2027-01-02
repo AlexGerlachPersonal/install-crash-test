@@ -16,7 +16,7 @@ pub enum How {
     UvLocked,
     UvUpdate,
     UvTool,
-    /// `install` in a project that lists the package. For npm, pnpm and Bun.
+    /// `install` in a project that lists the package. For npm, pnpm, and Bun.
     JsInstall,
     JsLocked,
     JsUpdate,
@@ -62,7 +62,7 @@ pub struct Setting {
     pub how: How,
     pub config: Config,
     pub place: Place,
-    /// Packages whose install scripts the project allows. For npm, pnpm and Bun.
+    /// Packages whose install scripts the project allows. For npm, pnpm, and Bun.
     pub approved: &'static [&'static str],
 }
 

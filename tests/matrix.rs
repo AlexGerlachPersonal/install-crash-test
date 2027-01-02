@@ -6,7 +6,7 @@
 //! - Bun `bunx-cooldown`, six cells: bunx does read the delay from `~/.bunfig.toml`. That it does not
 //!   read the project's file is now a column of its own, `bunx-project`.
 //!
-//! The tests for npm, pnpm and Bun need the paths of those programs, and node on PATH:
+//! The tests for npm, pnpm, and Bun need the paths of those programs, and node on PATH:
 //! `ICT_NPM11=... ICT_NPM12=... ICT_PNPM=... ICT_BUN=... cargo test -- --include-ignored`
 
 use std::collections::BTreeMap;

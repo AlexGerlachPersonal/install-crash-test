@@ -143,6 +143,17 @@ fn a_missing_tool_is_said_and_never_passed_over() {
 }
 
 #[test]
+fn the_version_is_the_one_in_cargo_toml() {
+    for flag in ["-V", "--version"] {
+        let out = tool(&[flag]);
+        assert_eq!(out.status.code(), Some(0));
+        let said = String::from_utf8(out.stdout).unwrap();
+        let version = said.strip_prefix("install-crash-test ").unwrap().trim_end();
+        assert!(include_str!("../Cargo.toml").contains(&format!("\nversion = \"{version}\"\n")));
+    }
+}
+
+#[test]
 fn help_and_list_explain_everything() {
     for flag in ["-h", "--help"] {
         let out = tool(&[flag]);

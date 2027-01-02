@@ -12,7 +12,7 @@ maintainer can see it. Please say what you found, how to reproduce it, and what 
 
 This tool runs fake attacks on your machine, so it has to stay inside its own folder. Please report:
 
-- a way for a test to change, delete or read files outside its temporary folder, apart from the
+- a way for a test to change, delete, or read files outside its temporary folder, apart from the
   configuration file you name and the programs it runs
 - a way for a test to reach another machine
 - a configuration file that gets past the refused settings and does either of these
@@ -21,13 +21,13 @@ This tool runs fake attacks on your machine, so it has to stay inside its own fo
 
 ### Found a hole in a package manager?
 
-If a test shows a way past a protection of cargo, uv, npm, pnpm or Bun that is not public yet, please
+If a test shows a way past a protection of cargo, uv, npm, pnpm, or Bun that is not public yet, please
 don't open an issue here. Report it privately to that project first. This repository only holds attack
 shapes that are already public.
 
 ### A wrong result
 
-"stopped", "refused" or "defused" for an attack that got in is the worst mistake this tool can make.
+"stopped", "refused", or "defused" for an attack that got in is the worst mistake this tool can make.
 If showing it reveals nothing new about a package manager, a public
 [bug report](https://github.com/AlexGerlachPersonal/install-crash-test/issues/new?template=bug.yml) is
 the fastest way. Otherwise use the private form above.

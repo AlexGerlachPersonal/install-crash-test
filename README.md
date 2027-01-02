@@ -7,13 +7,13 @@ A crash test for the settings that are supposed to protect you when you install 
 
 When a popular package is hijacked, everyone who installs the new version runs the attacker's code.
 Package managers have settings against this, such as "ignore versions younger than 3 days". But a
-setting with a typo, the wrong unit or in the wrong file looks exactly like one that works.
+setting with a typo, the wrong unit, or in the wrong file looks exactly like one that works.
 
 This tool finds out by trying. It serves harmless fake packages from your own machine, shaped like
 real attacks from public reports. Your own package managers install them. Then it shows which
 attacks got in, and which normal installs your setting broke.
 
-**Status:** covers cargo, uv, npm, pnpm and Bun. Tested on Linux.
+**Status:** covers cargo, uv, npm, pnpm, and Bun. Tested on Linux.
 
 ## What happens if you configure nothing
 
@@ -46,7 +46,7 @@ each one does and which real attack it copies.
 
 What stands out, here and in the [full results](#full-results):
 
-- **Blocking install scripts is half a defense.** npm 12, pnpm and Bun don't run them unasked (Bun
+- **Blocking install scripts is half a defense.** npm 12, pnpm, and Bun don't run them unasked (Bun
   [makes an exception](https://bun.sh/docs/pm/lifecycle) for a built-in list of popular packages). Code
   inside the package still runs as soon as you use it.
 - **The delay has a different name and unit everywhere.** 3 days is `min-release-age=3` for npm,
@@ -68,10 +68,29 @@ What stands out, here and in the [full results](#full-results):
 
 ## Try it
 
-You need [Rust](https://www.rust-lang.org/tools/install) and the package managers you want to test.
+You need the package managers you want to test, on Linux with an x86-64 processor. Download the
+[latest release](https://github.com/AlexGerlachPersonal/install-crash-test/releases/latest):
 
 ```bash
-cargo run --release -- run
+curl -LO https://github.com/AlexGerlachPersonal/install-crash-test/releases/latest/download/install-crash-test-x86_64-linux.tar.gz
+```
+
+Check where it comes from before you run it. This needs [GitHub's command-line tool](https://cli.github.com/),
+signed in to any account:
+
+```bash
+gh attestation verify install-crash-test-x86_64-linux.tar.gz --repo AlexGerlachPersonal/install-crash-test
+```
+
+If it passes, GitHub built this exact file from this repository. That does not tell you the code is
+good: for that, read it. Then unpack it and start:
+
+```bash
+tar -xzf install-crash-test-x86_64-linux.tar.gz && cd install-crash-test-x86_64-linux
+```
+
+```bash
+./install-crash-test run
 ```
 
 That tests the built-in settings with every package manager it finds, and names the ones it does not
@@ -80,7 +99,7 @@ find. Pick one with `--tool npm`, or another copy of it with `--program npm=/pat
 To test your own configuration file:
 
 ```bash
-cargo run --release -- run --npm-config ~/.npmrc
+./install-crash-test run --npm-config ~/.npmrc
 ```
 
 | Option | File |
@@ -96,6 +115,9 @@ can change the result.
 
 Add `--require hijacked-build` to get exit code 1 when that attack gets in (repeat it for more
 cases). `list` explains every case and setting, and `--details` shows every command.
+
+To build it yourself, install [Rust](https://www.rust-lang.org/tools/install), clone this repository, and
+write `cargo run --release --` instead of `./install-crash-test`.
 
 ## Full results
 
@@ -285,10 +307,10 @@ A wrong "stopped" would be worse than no answer, so:
   Environment variables you exported are not passed on.
 - The package managers are pointed at a proxy that refuses every web request to another machine. A
   request that arrives there is reported as `ERROR`.
-- npm, pnpm and Bun always use the test registry, also if your file names another one.
+- npm, pnpm, and Bun always use the test registry, also if your file names another one.
 - Some lines let a test reach beyond its own folder, so a file that has them is refused. Test a copy
-  without them. For uv: a proxy, `target`, `prefix` or `system`. For npm: `prefix`, `global` or
-  `location`. For pnpm: a proxy, or a folder for the store, cache, state, modules, lockfile or global
+  without them. For uv: a proxy, `target`, `prefix`, or `system`. For npm: `prefix`, `global`, or
+  `location`. For pnpm: a proxy, or a folder for the store, cache, state, modules, lockfile, or global
   packages. For Bun: `globalDir` or `globalBinDir`.
 - Otherwise your file is used as it is. If it names helper programs, such as a compiler wrapper, they
   run as usual.
@@ -301,19 +323,22 @@ A wrong "stopped" would be worse than no answer, so:
 - **These shapes, these versions.** The results hold for the listed cases and the tool versions
   above. They say nothing about attacks with a new shape, and the cases are not weighted by how
   common they are.
-- **Not every package manager.** pip, Yarn, Poetry and others are not covered.
+- **Not every package manager.** pip, Yarn, Poetry, and others are not covered.
 - **Not everything in your file can be tested.** With an internal registry for cargo or uv, a vendored
-  source or an offline setting, the tool reports `ERROR` instead of a result.
+  source, or an offline setting, the tool reports `ERROR` instead of a result.
 - **Only the file you name is tested.** Settings in environment variables, in a project's
   `package.json` or `pyproject.toml`, or in a second configuration file are not seen.
 - **It cannot tell you that you are safe,** only whether a setting does what you expect in these
-  cases. Scanners, reviews and account security are different layers.
+  cases. Scanners, reviews, and account security are different layers.
 
 ## No dependencies
 
 The tool uses only Rust's standard library. A supply-chain tool should not bring its own supply
 chain. The file formats it needs are small, and the package managers check them on every run: with a
 wrong checksum or archive, nothing would install.
+
+The ready-made program also contains [musl](https://musl.libc.org/), a small C library. Rust links it in so
+that one file runs on any Linux, old or new.
 
 ## Contributing and security
 
@@ -327,7 +352,7 @@ Built with AI coding assistants, working under my direction: I set the goal and 
 decide what ships. How the work is checked:
 
 - **Predictions first.** The expected tables were written down before the first run, and the tests
-  compare every cell with the real tools. For npm, pnpm and Bun, 10 of 288 cells differed at first.
+  compare every cell with the real tools. For npm, pnpm, and Bun, 10 of 288 cells differed at first.
   Three were mistakes in this tool and were fixed. Seven were mistakes in the predictions, and the
   tools' own documentation or issue tracker explains each of them.
 - **Broken on purpose.** Safety checks were removed one at a time to see whether a test notices.

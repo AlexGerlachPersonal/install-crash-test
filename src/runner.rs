@@ -20,7 +20,7 @@ use crate::settings::{Config, How, Place, Setting, settings};
 
 /// The setting under which an attack must get in, or its row proves nothing.
 ///
-/// cargo and uv protect nothing by default. npm, pnpm and Bun do, so for them it is the setting
+/// cargo and uv protect nothing by default. npm, pnpm, and Bun do, so for them it is the setting
 /// with every protection switched off.
 fn control_id(case: &Case, tool: Tool) -> &'static str {
     if tool.is_js() {
@@ -327,7 +327,7 @@ fn run_one(case: &'static Case, setting: &Setting, programs: &Programs, folder: 
     cell(judge(case, &observed), observed)
 }
 
-/// One install in its own folder, with its own registry, home and caches.
+/// One install in its own folder, with its own registry, home, and caches.
 struct Bench<'a> {
     case: &'static Case,
     setting: &'a Setting,
@@ -485,7 +485,7 @@ impl<'a> Bench<'a> {
         let fetched = self.registry.log().downloaded;
         let said = match program {
             None if installed => self.last_output.lines().last().map(|l| l.trim().to_string()),
-            // After a failed install, what npm, pnpm and Bun left behind may still run.
+            // After a failed install, what npm, pnpm, and Bun left behind may still run.
             Some(parts) if installed || self.setting.tool.is_js() => {
                 let mut parts = parts.into_iter();
                 let mut command = self.command(parts.next().expect("never empty").into());

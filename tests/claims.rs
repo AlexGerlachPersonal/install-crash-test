@@ -26,6 +26,24 @@ fn the_changelog_counts_the_cases_and_settings() {
     }
 }
 
+/// The download in the README is the file that the release script packs and the workflow publishes.
+#[test]
+fn the_readme_names_the_release_file() {
+    let script = include_str!("../scripts/build-release.sh");
+    let name = script.lines().find_map(|l| l.strip_prefix("name=")).unwrap();
+    let readme = include_str!("../README.md");
+    for command in [
+        format!("/releases/latest/download/{name}.tar.gz\n"),
+        format!("gh attestation verify {name}.tar.gz --repo"),
+        format!("tar -xzf {name}.tar.gz && cd {name}\n"),
+    ] {
+        assert!(readme.contains(&command), "{command}");
+    }
+    let workflow = include_str!("../.github/workflows/release.yml");
+    assert!(workflow.contains(&format!("FILE: {name}.tar.gz\n")));
+    assert!(include_str!("../scripts/check-release.sh").contains(&format!("\nname={name}\n")));
+}
+
 /// Every case and every setting can be looked up in the README, with its source.
 #[test]
 fn the_readme_explains_every_case_and_setting() {

@@ -10,7 +10,7 @@ body:
     id: what-happened
     attributes:
       label: What happened, and what did you expect?
-      description: For a wrong result, name the tool, the case and the setting.
+      description: For a wrong result, name the tool, the case, and the setting.
     validations:
       required: true
   - type: textarea
@@ -24,8 +24,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: Commit
-      description: From `git rev-parse --short HEAD`.
+      label: Version
+      description: From `install-crash-test --version`, or the commit if you built it yourself.
     validations:
       required: true
   - type: input

@@ -1,4 +1,4 @@
-//! The few file formats a registry needs: SHA-256, gzip, tar and zip.
+//! The few file formats a registry needs: SHA-256, gzip, tar, and zip.
 //!
 //! Nothing here is compressed. gzip and zip both allow "stored" data, which every reader accepts,
 //! and the fake packages are a few hundred bytes long.

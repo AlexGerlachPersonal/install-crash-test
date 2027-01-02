@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetches the exact npm, pnpm and Bun that the README tables were made with, plus Node.js.
+# Fetches the exact npm, pnpm, and Bun that the README tables were made with, plus Node.js.
 #
 # Every file is checked against the SHA-256 below before it is unpacked. Nothing is installed and
 # no install script runs. Everything ends up in one folder that you can delete.

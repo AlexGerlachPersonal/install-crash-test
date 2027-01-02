@@ -1,4 +1,4 @@
-//! Prints the results as text, Markdown or JSON.
+//! Prints the results as text, Markdown, or JSON.
 
 use std::fmt::Write;
 
